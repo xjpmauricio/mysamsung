@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, user-scalable=no">
+<title>mysamsung</title>
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; }
+  body {
+    background: radial-gradient(ellipse at 50% 40%, #1B1640 0%, #0B0D12 70%);
+    color: #E9ECF3; font-family: "Samsung One", "Tizen Sans", sans-serif;
+    display: flex; align-items: center; justify-content: center; flex-direction: column;
+  }
+  h1 {
+    margin: 0; font-size: 140px; font-weight: 700; letter-spacing: -2px;
+    background: linear-gradient(135deg, #7C5CFF, #00C2FF);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  p { margin: 24px 0 0; font-size: 32px; color: #8A93A6; }
+</style>
+</head>
+<body>
+  <h1>Hello World</h1>
+  <p>mysamsung</p>
+<script>
+  // Tecla "Voltar" do comando (10009) fecha a app.
+  document.addEventListener('keydown', function (e) {
+    if (e.keyCode === 10009) {
+      try { tizen.application.getCurrentApplication().exit(); } catch (x) { }
+    }
+  });
+</script>
+</body>
+</html>
