@@ -95,3 +95,29 @@ footer b.red { color: #EF4444; }
 .right { display: flex; align-items: center; }
 .storage { margin-right: 20px; color: #B0B7C6; }
 .storage .disk { margin-right: 12px; color: #00C2FF; font-size: 26px; }
+
+/* estado do vídeo no tile: preparar no PC → receber na pen → pronto */
+.state { margin-top: 12px; font-size: 19px; color: #9AA3B8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.state.ok { color: #22C55E; }
+.state.err { color: #FF8A8A; }
+.pbar { margin-top: 10px; height: 8px; border-radius: 4px; background: #242A3D; overflow: hidden; }
+.pfill { width: 0; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #7C5CFF, #00C2FF); transition: width 0.4s ease; }
+.tile.pending .play { opacity: 0.35; }
+.tile.pending.focus .play { opacity: 0.5; transform: none; }
+
+/* espaço na pen USB — barra no canto inferior direito */
+.usb { position: absolute; right: 96px; bottom: 26px; width: 560px; }
+.usb-text { display: flex; justify-content: space-between; font-size: 20px; color: #8A93A6; margin-bottom: 10px; }
+.usb-text #usbLabel { color: #E9ECF3; font-weight: 600; }
+.usb-bar { height: 10px; border-radius: 5px; background: #242A3D; overflow: hidden; }
+.usb-fill { width: 0; height: 100%; border-radius: 5px; background: linear-gradient(90deg, #7C5CFF, #00C2FF); transition: width 0.6s ease; }
+.usb-fill.full { background: linear-gradient(90deg, #F97316, #EF4444); }
+.usb.none #usbLabel { color: #FF8A8A; }
+
+/* imagem do tile (elemento <img>, mais fiável nesta TV do que imagem de fundo) */
+.thumb-img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+.thumb .badge, .thumb .play { z-index: 2; }
+.thumb::after { z-index: 1; }
+
+/* escolha "continuar / do início" ao abrir um vídeo já começado */
+.resume .dialog { top: 360px; }

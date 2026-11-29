@@ -1,15 +1,16 @@
 ﻿# mysamsung
 
-App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os links de vídeo enviados pelo
-[mysamsung Manager](https://github.com/xjpmauricio/mysamsung-manager) (app do PC) e reproduz-os:
+App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os vídeos enviados pelo
+[mysamsung Manager](https://github.com/xjpmauricio/mysamsung-manager) (app do PC), **guardados na pen USB da TV**
+— depois vêem-se sem o PC.
 
-- **YouTube** e **ficheiros de vídeo** (`.mp4`, `.m3u8`…) num leitor dentro da app (controlos que se escondem; OK, ◀ ▶ 10 s, ⏪ ⏩ 30 s);
-- **formatos que a TV não lê** (ex.: AV1) convertidos pelo PC em tempo real (HLS H.264);
-- **outros sites** no browser da TV.
-
-Tiles com pré-visualização; ⬇ ou o botão vermelho apagam (com confirmação), também no PC. Mostra o espaço livre da TV.
-O endereço do PC é gravado na app pelo `Instalar.ps1` (`config.js`).
-
+- O PC prepara um MP4 que a TV lê (copia ou converte, ex.: AV1 → H.264); a TV descarrega-o para a pen
+  (`/opt/media/USBDriveA1/mysamsung`), com barra de progresso no tile; a imagem do tile também fica na pen.
+- Tiles com imagem, tamanho e estado; espaço da pen no canto inferior direito.
+- Leitor com controlos que se escondem (OK, ◀ ▶ 10 s, ⏪ ⏩ 30 s, vermelho = do início); continua onde parou
+  ("Continuar em mm:ss" / "Ver do início").
+- Apagar (⬇ ou vermelho, com confirmação) tira o vídeo da pen e do PC.
+- O endereço do PC é gravado na app pelo `Instalar.ps1` (`config.js`).
 - `app/config.xml`: nome `mysamsung`, ID `MySmsngTv1.mysamsung`, perfil `tv-samsung`
 - `app/index.html`, `app/style.css`, `app/app.js`: o ecrã (1920×1080), tiles, leitor e navegação com o comando
 - `app/icon.png`: ícone 512×512, gerado por `tools/make-icon.ps1`

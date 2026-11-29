@@ -12,11 +12,10 @@
       <img src="icon.png" alt="">
       <div>
         <h1>mysamsung</h1>
-        <p>Vídeos enviados do PC</p>
+        <p>Vídeos na pen USB da TV</p>
       </div>
     </div>
     <div class="right">
-      <div id="storage" class="status storage hidden" title="Armazenamento interno da TV"><span class="disk">▤</span><span id="storageText"></span></div>
       <div id="status" class="status"><span class="dot"></span><span id="statusText">A ligar ao PC…</span></div>
     </div>
   </header>
@@ -26,16 +25,34 @@
     <div id="empty" class="empty hidden">
       <div class="empty-icon">▶</div>
       <h2>Ainda não há vídeos</h2>
-      <p>Abre o <b>mysamsung Manager</b> no PC, cola um link e carrega em <b>Enviar para a TV</b>.</p>
+      <p>Abre o <b>mysamsung Manager</b> no PC, cola o link de um vídeo (.mp4, .mkv…) e carrega em <b>Enviar para a TV</b>.<br>O vídeo fica na pen USB e vê-se sem o PC.</p>
     </div>
   </main>
 
   <footer id="hints">
-    <span><b>OK</b> ver vídeo</span>
-    <span><b>⬇</b> botão apagar</span>
+    <span><b>OK</b> ver</span>
+    <span><b>⬇</b> apagar</span>
     <span><b class="red">●</b> apagar</span>
     <span><b>Voltar</b> sair</span>
   </footer>
+
+  <!-- espaço na pen USB (canto inferior direito) -->
+  <div id="usbBox" class="usb">
+    <div class="usb-text"><span id="usbLabel">Pen USB</span><span id="usbNums"></span></div>
+    <div class="usb-bar"><div id="usbFill" class="usb-fill"></div></div>
+  </div>
+
+  <!-- vídeo já começado: continuar ou ver do início -->
+  <div id="resumeDlg" class="modal resume hidden">
+    <div class="dialog">
+      <h2 id="resumeTitle"></h2>
+      <p>Já viste parte deste vídeo.</p>
+      <div class="buttons">
+        <div id="resumeYes" class="btn">▶ Continuar em <span id="resumeAt"></span></div>
+        <div id="resumeNo" class="btn">⏮ Ver do início</div>
+      </div>
+    </div>
+  </div>
 
   <!-- confirmação para apagar -->
   <div id="confirm" class="modal hidden">
@@ -63,7 +80,7 @@
         <span id="ctlDur" class="ctl-time">0:00</span>
       </div>
       <div class="ctl-hints">
-        <span><b>OK</b> pausa / continua</span><span><b>◀ ▶</b> 10 s</span><span><b>⏪ ⏩</b> 30 s</span><span><b>Voltar</b> sair</span>
+        <span><b>OK</b> pausa / continua</span><span><b>◀ ▶</b> 10 s</span><span><b>⏪ ⏩</b> 30 s</span><span><b class="red">●</b> do início</span><span><b>Voltar</b> sair</span>
       </div>
     </div>
   </div>
