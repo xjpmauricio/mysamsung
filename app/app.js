@@ -332,9 +332,9 @@
   function tileState(l) {
     var f = files[l.id];
     if (f && f.done) {
-      var at = positions[l.id];
-      return at ? { text: 'Na pen USB · continuar em ' + fmt(at), progress: l.durationSec ? Math.min(1, at / l.durationSec) : null, playable: true, cls: 'ok' }
-                : { text: 'Na pen USB · OK ▶ ver', progress: null, playable: true, cls: 'ok' };
+      // na pen: tamanho em texto (sem barra); e onde ficou, se já foi começado
+      var at = positions[l.id], size = fmtSize(f.size || l.sizeBytes);
+      return { text: 'Na pen USB' + (size ? ' · ' + size : '') + (at ? ' · continuar em ' + fmt(at) : ''), progress: null, playable: true, cls: 'ok' };
     }
     if (downloading && downloading.id === l.id) {
       var p = dlFraction();
