@@ -1,13 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- App web Tizen para TVs Samsung. O "package" tem de ter exatamente 10 letras/números. -->
 <widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
-        id="http://mysamsung.local/app" version="1.0.0" viewmodes="maximized">
+        id="http://mysamsung.local/app" version="1.6.0" viewmodes="maximized">
     <tizen:application id="MySmsngTv1.mysamsung" package="MySmsngTv1" required_version="2.3"/>
     <content src="index.html"/>
     <feature name="http://tizen.org/feature/screen.size.normal.1080.1920"/>
     <icon src="icon.png"/>
     <name>mysamsung</name>
     <tizen:profile name="tv-samsung"/>
+
+    <!-- rede (lista de links no PC, imagens, vídeos) e abrir o browser da TV -->
+    <access origin="*" subdomains="true"/>
+    <tizen:allow-navigation>*</tizen:allow-navigation>
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+
     <tizen:setting screen-orientation="landscape" context-menu="enable" background-support="disable"
                    encryption="disable" install-location="auto" hwkey-event="enable"/>
 </widget>

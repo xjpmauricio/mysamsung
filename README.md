@@ -1,9 +1,17 @@
-# mysamsung
+﻿# mysamsung
 
-App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Por agora mostra só "Hello World".
+App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os links de vídeo enviados pelo
+[mysamsung Manager](https://github.com/xjpmauricio/mysamsung-manager) (app do PC) e reproduz-os:
+
+- **YouTube** e **ficheiros de vídeo** (`.mp4`, `.m3u8`…) num leitor dentro da app (controlos que se escondem; OK, ◀ ▶ 10 s, ⏪ ⏩ 30 s);
+- **formatos que a TV não lê** (ex.: AV1) convertidos pelo PC em tempo real (HLS H.264);
+- **outros sites** no browser da TV.
+
+Tiles com pré-visualização; ⬇ ou o botão vermelho apagam (com confirmação), também no PC. Mostra o espaço livre da TV.
+O endereço do PC é gravado na app pelo `Instalar.ps1` (`config.js`).
 
 - `app/config.xml`: nome `mysamsung`, ID `MySmsngTv1.mysamsung`, perfil `tv-samsung`
-- `app/index.html`: o ecrã (1920×1080); a tecla Voltar do comando fecha a app
+- `app/index.html`, `app/style.css`, `app/app.js`: o ecrã (1920×1080), tiles, leitor e navegação com o comando
 - `app/icon.png`: ícone 512×512, gerado por `tools/make-icon.ps1`
 
 ## Instalar na TV a partir do PC

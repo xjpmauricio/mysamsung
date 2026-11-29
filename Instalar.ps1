@@ -44,6 +44,14 @@ Step "A empacotar..."
 $build = Join-Path $root 'build'
 if (Test-Path $build) { Remove-Item $build -Recurse -Force }
 Copy-Item (Join-Path $root 'app') $build -Recurse
+
+# endereço do "mysamsung Manager" (este PC, na placa de rede que chega à TV) — a app usa-o para ir buscar os links
+$udp = New-Object System.Net.Sockets.Socket([System.Net.Sockets.AddressFamily]::InterNetwork, [System.Net.Sockets.SocketType]::Dgram, [System.Net.Sockets.ProtocolType]::Udp)
+$udp.Connect($tvIp, 1900); $pcIp = $udp.LocalEndPoint.Address.ToString(); $udp.Dispose()
+$serverUrl = "http://${pcIp}:8790"
+Set-Content (Join-Path $build 'config.js') "window.MYSAMSUNG_SERVER = '$serverUrl';" -Encoding utf8
+Write-Host "  servidor do PC: $serverUrl" -ForegroundColor DarkGray
+
 & $tizen package -t wgt -s mysamsung -- $build | Out-Null
 if (-not (Test-Path (Join-Path $build 'mysamsung.wgt'))) { Fail "O empacotamento falhou." }
 

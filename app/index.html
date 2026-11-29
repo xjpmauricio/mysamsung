@@ -4,31 +4,73 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=1920, user-scalable=no">
 <title>mysamsung</title>
-<style>
-  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; }
-  body {
-    background: radial-gradient(ellipse at 50% 40%, #1B1640 0%, #0B0D12 70%);
-    color: #E9ECF3; font-family: "Samsung One", "Tizen Sans", sans-serif;
-    display: flex; align-items: center; justify-content: center; flex-direction: column;
-  }
-  h1 {
-    margin: 0; font-size: 140px; font-weight: 700; letter-spacing: -2px;
-    background: linear-gradient(135deg, #7C5CFF, #00C2FF);
-    -webkit-background-clip: text; background-clip: text; color: transparent;
-  }
-  p { margin: 24px 0 0; font-size: 32px; color: #8A93A6; }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <h1>Hello World</h1>
-  <p>mysamsung</p>
-<script>
-  // Tecla "Voltar" do comando (10009) fecha a app.
-  document.addEventListener('keydown', function (e) {
-    if (e.keyCode === 10009) {
-      try { tizen.application.getCurrentApplication().exit(); } catch (x) { }
-    }
-  });
-</script>
+  <header>
+    <div class="brand">
+      <img src="icon.png" alt="">
+      <div>
+        <h1>mysamsung</h1>
+        <p>Vídeos enviados do PC</p>
+      </div>
+    </div>
+    <div class="right">
+      <div id="storage" class="status storage hidden" title="Armazenamento interno da TV"><span class="disk">▤</span><span id="storageText"></span></div>
+      <div id="status" class="status"><span class="dot"></span><span id="statusText">A ligar ao PC…</span></div>
+    </div>
+  </header>
+
+  <main id="main">
+    <div id="grid" class="grid"></div>
+    <div id="empty" class="empty hidden">
+      <div class="empty-icon">▶</div>
+      <h2>Ainda não há vídeos</h2>
+      <p>Abre o <b>mysamsung Manager</b> no PC, cola um link e carrega em <b>Enviar para a TV</b>.</p>
+    </div>
+  </main>
+
+  <footer id="hints">
+    <span><b>OK</b> ver vídeo</span>
+    <span><b>⬇</b> botão apagar</span>
+    <span><b class="red">●</b> apagar</span>
+    <span><b>Voltar</b> sair</span>
+  </footer>
+
+  <!-- confirmação para apagar -->
+  <div id="confirm" class="modal hidden">
+    <div class="dialog">
+      <h2>Apagar este vídeo?</h2>
+      <p id="confirmTitle"></p>
+      <div class="buttons">
+        <div id="confirmYes" class="btn danger">Apagar</div>
+        <div id="confirmNo" class="btn">Cancelar</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- leitor -->
+  <div id="player" class="player hidden">
+    <div id="stage" class="stage"></div>
+    <div id="spinner" class="spinner"></div>
+    <div id="playerMsg" class="player-msg hidden"></div>
+    <div id="controls" class="controls">
+      <div class="ctl-title" id="ctlTitle"></div>
+      <div class="ctl-row">
+        <div id="ctlPlay" class="ctl-play">❚❚</div>
+        <span id="ctlTime" class="ctl-time">0:00</span>
+        <div class="bar"><div id="ctlFill" class="fill"></div><div id="ctlKnob" class="knob"></div></div>
+        <span id="ctlDur" class="ctl-time">0:00</span>
+      </div>
+      <div class="ctl-hints">
+        <span><b>OK</b> pausa / continua</span><span><b>◀ ▶</b> 10 s</span><span><b>⏪ ⏩</b> 30 s</span><span><b>Voltar</b> sair</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
