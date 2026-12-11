@@ -5,9 +5,9 @@
 (function () {
   'use strict';
 
-  var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, RED: 403,
+  var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, RED: 403, GREEN: 404, YELLOW: 405, BLUE: 406,
               PLAY: 415, PAUSE: 19, PLAYPAUSE: 10252, STOP: 413, FF: 417, RW: 412 };
-  var COLS = 4;
+  var COLS = 6;
   var POLL_MS = 3000;
   var FOLDER = 'mysamsung';
 
@@ -81,14 +81,15 @@
     });
   }
 
-  function exists(id) { for (var i = 0; i < links.length; i++) if (links[i].id === id) return true; return false; }
+  // os vídeos enviados pelo PC e os filmes da pasta Movies do disco
+  function exists(id) { var all = allItems(); for (var i = 0; i < all.length; i++) if (all[i].id === id) return true; return false; }
   function find(id) { for (var i = 0; i < links.length; i++) if (links[i].id === id) return links[i]; return null; }
 
   // A lista mudou no PC: redesenha; o que o PC apagou sai também da pen.
   function onListChanged() {
     for (var id in files) if (files.hasOwnProperty(id) && !exists(id)) deleteLocal(id);
     if (downloading && !exists(downloading.id)) cancelDownload();
-    if (mode === 'player' && player && !exists(player.id)) { closePlayer(); toast('Este vídeo foi apagado no PC.'); }
+    if (mode === 'player' && Player.isOpen() && !exists(Player.currentId())) { Player.close(); toast('Este vídeo foi apagado no PC.'); }
     if (mode === 'confirm' && confirmId && !exists(confirmId)) closeConfirm(false);
     render();
   }
@@ -105,7 +106,7 @@
   function setOnline(ok) {
     online = ok;
     $('status').className = 'status ' + (ok ? 'ok' : 'off');
-    $('statusText').textContent = !server ? 'Sem endereço do PC' : ok ? 'Ligado ao PC' : 'PC desligado — vídeos na pen disponíveis';
+    $('statusText').textContent = !server ? 'Sem endereço do PC' : ok ? 'Ligado ao PC' : 'PC desligado — vídeos no USB disponíveis';
   }
 
   // ---------- pen USB ----------
@@ -146,14 +147,14 @@
     var box = $('usbBox'), fill = $('usbFill');
     if (!usb) {
       box.className = 'usb none';
-      $('usbLabel').textContent = 'Sem pen USB';
-      $('usbNums').textContent = 'liga uma pen à TV';
+      $('usbLabel').textContent = 'Sem armazenamento USB';
+      $('usbNums').textContent = 'liga uma pen ou um disco à TV';
       fill.style.width = '0%';
       request('GET', '/api/tvinfo?usb=0', function () { });
       return;
     }
     box.className = 'usb';
-    $('usbLabel').textContent = 'Pen USB';
+    $('usbLabel').textContent = 'Armazenamento USB';
     if (!usb.total) { $('usbNums').textContent = 'ligada'; fill.style.width = '0%'; return; }
     var used = usb.total - usb.free, frac = used / usb.total;
     $('usbNums').textContent = fmtSize(used) + ' de ' + fmtSize(usb.total) + ' · ' + fmtSize(usb.free) + ' livres';
@@ -164,25 +165,185 @@
 
   // pasta "mysamsung" na pen (criada se não existir)
   function withFolder(cb, fail) {
-    if (!usb) { fail('sem pen USB'); return; }
+    if (!usb) { fail('sem armazenamento USB'); return; }
     tizen.filesystem.resolve(usb.label, function (root) {
       var dir = null;
       try { dir = root.resolve(FOLDER); } catch (e) { try { dir = root.createDirectory(FOLDER); } catch (e2) { fail('criar pasta: ' + e2.message); return; } }
       cb(dir);
-    }, function (e) { fail('abrir pen: ' + (e && e.message)); }, 'rw');
+    }, function (e) { fail('abrir USB: ' + (e && e.message)); }, 'rw');
   }
+
+  // ---------- filmes num disco/pen ligado à TV: pasta "Movies" ----------
+  // Em todos os discos e pens ligados, procura a pasta Movies (em qualquer combinação de maiúsculas, na raiz)
+  // e lista os vídeos lá dentro (subpastas incluídas), com os .srt que estiverem ao lado de cada um.
+  // Estes ficheiros só se leem: a app nunca os apaga nem os muda.
+  var DISK_FOLDER = /^movies$/i;
+  var VIDEO_RX = /\.(mkv|mp4|m4v|mov|avi|ts|m2ts|mts|webm|wmv|mpg|mpeg|divx|xvid|3gp)$/i;
+  var disk = store.get('disk', []);   // [{ id, title, path, uri, sizeBytes, subs, file }]
+  var diskScanning = false, diskAgain = false;
+  function hashId(s) {
+    var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return 'disk' + (h >>> 0).toString(36);
+  }
+  function scanDisks() {
+    if (!window.tizen || !tizen.filesystem) return;
+    if (diskScanning) { diskAgain = true; return; }
+    diskScanning = true;
+    var found = [], pending = 0, roots = [];
+    function done() {
+      diskScanning = false;
+      found.sort(function (a, b) { return a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1; });
+      var before = JSON.stringify(disk.map(function (x) { return x.path + x.sizeBytes + x.subs.length; }));
+      var after = JSON.stringify(found.map(function (x) { return x.path + x.sizeBytes + x.subs.length; }));
+      if (before !== after) {
+        pcLog('pasta Movies: ' + found.length + ' vídeos' + (roots.length ? ' (' + roots.join(', ') + ')' : ' — não encontrada'));
+        disk = found;
+        store.set('disk', disk);
+        if (mode !== 'player') render();
+      }
+      if (diskAgain) { diskAgain = false; scanDisks(); }
+    }
+    function step(fn) { pending++; try { fn(); } catch (e) { pcLog('Movies: ' + e.message); finish(); } }
+    function finish() { if (--pending === 0) done(); }
+    // uma pasta: vídeos + .srt; desce até 3 níveis
+    function walk(dir, rel, depth) {
+      step(function () {
+        dir.listFiles(function (list) {
+          var srts = [], vids = [];
+          list.forEach(function (f) {
+            if (f.isDirectory) { if (depth < 3 && f.name.charAt(0) !== '.') walk(f, rel + '/' + f.name, depth + 1); return; }
+            if (/\.srt$/i.test(f.name)) srts.push(f);
+            else if (VIDEO_RX.test(f.name) && f.fileSize > 0) vids.push(f);
+          });
+          vids.forEach(function (v) {
+            var m = movieFrom(v, rel, srts, vids.length);
+            found.push(m);
+            // .srt sem a língua no nome: descobre-se pelo texto
+            m.subs.forEach(function (x) { if (x.detect) step(function () { detectSrt(x, finish); }); });
+          });
+          finish();
+        }, function (e) { pcLog('Movies ' + rel + ': ' + (e && e.message)); finish(); });
+      });
+    }
+    step(function () {
+      tizen.filesystem.listStorages(function (list) {
+        list.forEach(function (st) {
+          if (st.type !== 'EXTERNAL' || st.state !== 'MOUNTED') return;
+          step(function () {
+            tizen.filesystem.resolve(st.label, function (root) {
+              root.listFiles(function (top) {
+                top.forEach(function (f) { if (f.isDirectory && DISK_FOLDER.test(f.name)) { roots.push(st.label + '/' + f.name); walk(f, f.name, 0); } });
+                finish();
+              }, function () { finish(); });
+            }, function () { finish(); }, 'r');
+          });
+        });
+        finish();
+      }, function () { finish(); });
+    });
+  }
+  // língua de umas legendas pelas palavras mais comuns (como o Languages.Detect do TV Player, em pequeno)
+  var STOP = {
+    pt: ' não que de um uma para com está você eu ele isso mas por como os as se não muito bem obrigado sim ',
+    en: ' the you and to is it that of what in me this have be not are your for with know just ',
+    es: ' que de no la el es y en lo un por qué me una te los se con para está pero ',
+    fr: ' je de est pas le vous la tu que un et les il ce ne en une qui moi ',
+    pl: ' nie to się że jest na co w tak jak mnie ale ja ty mi czy jestem ',
+    de: ' ich die und du nicht das ist der sie es zu ein was wir mir ',
+    it: ' non che di è il la un per mi ti ma sono una lo cosa questo '
+  };
+  function detectLang(text) {
+    var words = String(text || '').toLowerCase().replace(/<[^>]*>|\{[^}]*\}|\d+:\d+:\d+[,.]\d+/g, ' ').split(/[^a-zà-ÿąćęłńóśźż]+/).slice(0, 6000);
+    var best = null, bestN = 0;
+    for (var l in STOP) {
+      var n = 0; for (var i = 0; i < words.length; i++) if (words[i] && STOP[l].indexOf(' ' + words[i] + ' ') >= 0) n++;
+      if (n > bestN) { bestN = n; best = l; }
+    }
+    return bestN >= 20 ? best : null;
+  }
+  function readSrt(path, cb) {
+    tizen.filesystem.resolve(path, function (f) {
+      f.readAsText(function (t) {
+        // .srt antigos em Windows-1252: em UTF-8 aparecem "�" — lê outra vez em Latin-1
+        if (t.indexOf('\uFFFD') < 0) { cb(t); return; }
+        f.readAsText(function (t2) { cb(t2); }, function () { cb(t); }, 'ISO-8859-1');
+      }, function () { cb(null); }, 'UTF-8');
+    }, function () { cb(null); }, 'r');
+  }
+  function detectSrt(x, done) {
+    readSrt(x.path, function (t) {
+      var l = detectLang(t);
+      if (l) { x.lang = l; x.name = langName(l); }
+      done();
+    });
+  }
+
+  // um vídeo da pasta Movies → um "link" como os do PC (o leitor e a grelha tratam-nos igual)
+  function movieFrom(v, rel, srts, vidsInFolder) {
+    var name = v.name.replace(/\.[^.]+$/, ''), low = name.toLowerCase();
+    var subs = [], n = 0;
+    srts.forEach(function (s) {
+      var sn = s.name.replace(/\.srt$/i, ''), sl = sn.toLowerCase();
+      // "Filme.srt", "Filme.pt.srt", "Filme.Portuguese.forced.srt"; numa pasta com um só vídeo, qualquer .srt
+      var mine = sl === low || sl.indexOf(low + '.') === 0 || vidsInFolder === 1;
+      if (!mine) return;
+      var tag = sl === low ? '' : sl.slice(sl.lastIndexOf('.') + 1);
+      if (sl.indexOf(low + '.') === 0) tag = sl.slice(low.length + 1);
+      var forced = /forced|for[cç]adas?/.test(tag);
+      var lang = langFromTag(tag.replace(/[._-]?(forced|sdh|hi|cc)\b/g, ''));
+      subs.push({ n: n, lang: lang, name: langName(lang) || ('Legendas ' + (n + 1)), detail: s.name + (forced ? ' · forçadas' : ''),
+                  group: 'file', forced: forced, path: s.fullPath, detect: !lang });
+      n++;
+    });
+    var ext = (v.name.match(/\.([^.]+)$/) || ['', ''])[1].toUpperCase();
+    var uri = 'file://' + v.fullPath;
+    return {
+      id: hashId(v.fullPath), disk: true, title: name.replace(/[._]/g, ' '), path: v.fullPath, uri: uri, sizeBytes: v.fileSize,
+      source: 'Disco USB · ' + rel + ' · ' + ext, subs: subs, audio: [],
+      file: { done: true, path: v.fullPath, uri: uri, size: v.fileSize, subs: subs.map(function (x) { return { n: x.n, path: x.path }; }) }
+    };
+  }
+  var LANGS = { pt: 'Português', en: 'Inglês', es: 'Espanhol', fr: 'Francês', de: 'Alemão', it: 'Italiano', pl: 'Polaco', nl: 'Holandês',
+                ru: 'Russo', ja: 'Japonês', ko: 'Coreano', zh: 'Chinês', ar: 'Árabe', tr: 'Turco', sv: 'Sueco', da: 'Dinamarquês',
+                no: 'Norueguês', fi: 'Finlandês', cs: 'Checo', hu: 'Húngaro', ro: 'Romeno', el: 'Grego', he: 'Hebraico', uk: 'Ucraniano' };
+  var LANG_TAGS = { por: 'pt', pob: 'pt', ptbr: 'pt', 'pt-br': 'pt', 'pt-pt': 'pt', portuguese: 'pt', portugues: 'pt', 'português': 'pt', brazilian: 'pt',
+                    eng: 'en', english: 'en', ingles: 'en', 'inglês': 'en', spa: 'es', spanish: 'es', espanol: 'es', fre: 'fr', fra: 'fr', french: 'fr',
+                    ger: 'de', deu: 'de', german: 'de', ita: 'it', italian: 'it', pol: 'pl', polish: 'pl', dut: 'nl', nld: 'nl', dutch: 'nl',
+                    rus: 'ru', russian: 'ru', jpn: 'ja', japanese: 'ja', kor: 'ko', chi: 'zh', zho: 'zh', ara: 'ar', tur: 'tr', swe: 'sv',
+                    dan: 'da', nor: 'no', fin: 'fi', cze: 'cs', ces: 'cs', hun: 'hu', rum: 'ro', ron: 'ro', gre: 'el', ell: 'el', heb: 'he', ukr: 'uk' };
+  function langFromTag(t) {
+    t = String(t || '').toLowerCase().replace(/^[._\s-]+|[._\s-]+$/g, '');
+    if (!t) return null;
+    if (LANGS[t]) return t;
+    if (LANG_TAGS[t]) return LANG_TAGS[t];
+    var parts = t.split(/[._\s-]+/);
+    for (var i = 0; i < parts.length; i++) { if (LANGS[parts[i]]) return parts[i]; if (LANG_TAGS[parts[i]]) return LANG_TAGS[parts[i]]; }
+    return null;
+  }
+  function langName(l) { return l ? LANGS[l] || l.toUpperCase() : ''; }
+  window.MysamsungLangs = { name: langName, fromTag: langFromTag };
+
+  // a grelha mostra os vídeos do PC e, a seguir, os da pasta Movies
+  var shown = [];
+  function allItems() { return links.concat(disk); }
+  function fileOf(l) { return l.disk ? l.file : files[l.id]; }
 
   function deleteLocal(id) {
     var f = files[id];
     delete files[id];
     store.set('files', files);
     if (positions[id]) { delete positions[id]; store.set('positions', positions); }
+    withFolder(function (dir) {
+      // partes de um vídeo grande (também as de uma receção interrompida)
+      for (var k = 0; k < 16; k++) try { dir.deleteFile(dir.fullPath + '/' + id + '.p' + pad2(k) + '.mkv', function () { readUsb(); }, function () { }); } catch (e) { }
+    }, function () { });
     if (!f || !f.path) return;
     withFolder(function (dir) {
       try { dir.deleteFile(f.path, function () { readUsb(); }, function (e) { pcLog('apagar ficheiro: ' + (e && e.message)); }); }
       catch (e) { pcLog('apagar ficheiro: ' + e.message); }
       try { dir.deleteFile(dir.fullPath + '/' + id + '.jpg', function () { }, function () { }); }
       catch (e) { pcLog('apagar ficheiro: ' + e.message); }
+      (f.subs || []).forEach(function (s) { try { dir.deleteFile(s.path, function () { }, function () { }); } catch (e) { } });
     }, function () { });
   }
 
@@ -197,70 +358,122 @@
       if (l.status !== 'ready') continue;               // ainda a preparar no PC, ou já entregue
       if (files[l.id] && files[l.id].done) { report(l.id, { done: 1, size: files[l.id].size }); continue; }
       if (retryAfter[l.id] && Date.now() < retryAfter[l.id]) continue;
-      if (usb.total && l.sizeBytes > usb.free) { report(l.id, { error: 'sem espaço na pen (' + fmtSize(usb.free) + ' livres)' }); retryAfter[l.id] = Date.now() + 60000; continue; }
+      if (usb.total && l.sizeBytes > usb.free - 50 * 1048576) {
+        report(l.id, { error: 'Sem espaço no USB: precisa de ' + fmtSize(l.sizeBytes) + ', há ' + fmtSize(usb.free) + ' livres' });
+        retryAfter[l.id] = Date.now() + 60000;
+        continue;
+      }
       startDownload(l);
       return;
     }
   }
 
   function startDownload(l) {
+    var ext = l.ext || 'mp4', name = l.id + '.' + ext;
     withFolder(function (dir) {
-      // apaga restos de uma tentativa anterior
-      try { dir.deleteFile(dir.fullPath + '/' + l.id + '.mp4', function () { }, function () { }); } catch (e) { }
-      try {
-        // destino = caminho real da pasta na pen (com o caminho "virtual", o gestor de downloads media o espaço da memória interna)
-        var dest = (dir.fullPath && dir.fullPath.charAt(0) === '/') ? dir.fullPath : usb.label + '/' + FOLDER;
-        pcLog('download ' + l.id + ' → ' + dest + ' (pasta: ' + dir.fullPath + ', uri: ' + (dir.toURI ? dir.toURI() : '?') + ')');
-        var req = new tizen.DownloadRequest(server + '/files/' + l.id + '.mp4', dest, l.id + '.mp4');
-        downloading = { id: l.id, received: 0, total: l.sizeBytes || 0 };
-        files[l.id] = { done: false };
-        store.set('files', files);
-        downloading.dlId = tizen.download.start(req, {
-          onprogress: function (did, received, total) {
-            if (!downloading) return;
-            downloading.received = received;
-            // o "total" do gestor de downloads às vezes vem errado (= o que já recebeu): usa o tamanho exato que o PC indica
-            if (!l.sizeIsEstimate && l.sizeBytes > 0) downloading.total = l.sizeBytes;
-            else if (total > received) downloading.total = total;
-            paintProgress(l.id);
-            if (Date.now() - lastReport > 1500) { lastReport = Date.now(); report(l.id, { p: dlFraction() }); }
-          },
-          oncompleted: function (did, fullPath) {
-            var size = downloading ? (downloading.total || downloading.received) : 0;
-            downloading = null;
-            var uri = /^\//.test(fullPath) ? 'file://' + fullPath : null;
-            files[l.id] = { done: true, path: fullPath, uri: uri, size: size };
-            store.set('files', files);
-            if (!uri) resolveUri(l.id, fullPath);
-            report(l.id, { done: 1, size: size });
-            readUsb();
-            render();
-            toast('Na pen: ' + l.title);
-            pumpDownloads();
-          },
-          onfailed: function (did, err) {
-            var msg = (err && (err.message || err.name)) || 'erro';
-            pcLog('download ' + l.id + ' falhou: ' + msg);
-            downloading = null;
-            delete files[l.id]; store.set('files', files);
-            retryAfter[l.id] = Date.now() + 30000;
-            report(l.id, { error: msg });
-            render();
-          },
-          oncanceled: function () { downloading = null; }
-        });
-        render();
-      } catch (e) {
-        pcLog('download ' + l.id + ': ' + e.message);
-        downloading = null;
-        retryAfter[l.id] = Date.now() + 30000;
-        report(l.id, { error: e.message });
+      // destino = caminho real da pasta na pen (com o caminho "virtual", o gestor de downloads media o espaço da memória interna)
+      var dest = (dir.fullPath && dir.fullPath.charAt(0) === '/') ? dir.fullPath : usb.label + '/' + FOLDER;
+      // apaga restos de uma tentativa anterior (senão o gestor de downloads grava "x(1).mp4")
+      try { dir.deleteFile(dir.fullPath + '/' + name, function () { }, function () { }); } catch (e) { }
+      (l.subs || []).forEach(function (s) { try { dir.deleteFile(dir.fullPath + '/' + l.id + '.s' + s.n + '.srt', function () { }, function () { }); } catch (e) { } });
+
+      downloading = { id: l.id, received: 0, total: l.sizeBytes || 0 };
+      files[l.id] = { done: false };
+      store.set('files', files);
+      render();
+      var subs = (l.subs || []).slice(), got = [];
+
+      // 1) legendas (pequenas): /files/{id}.s{N}.srt → pen
+      function nextSub() {
+        if (!downloading || downloading.id !== l.id) return;
+        var s = subs.shift();
+        if (!s) { startVideo(); return; }
+        try {
+          var req = new tizen.DownloadRequest(server + '/files/' + l.id + '.s' + s.n + '.srt', dest, l.id + '.s' + s.n + '.srt');
+          downloading.dlId = tizen.download.start(req, {
+            oncompleted: function (did, fullPath) { got.push({ n: s.n, path: fullPath }); nextSub(); },
+            onfailed: function (did, err) { pcLog('legendas ' + l.id + '.s' + s.n + ': ' + ((err && err.message) || 'falhou')); nextSub(); },
+            oncanceled: function () { }
+          });
+        } catch (e) { pcLog('legendas ' + l.id + ': ' + e.message); nextSub(); }
       }
+
+      // 2) o vídeo — inteiro, ou em partes de menos de 2 GB (esta TV não grava ficheiros maiores)
+      var parts = (l.parts && l.parts.length > 1) ? l.parts : null, gotParts = [], partBase = 0;
+      function startVideo() { nextPart(); }
+      function nextPart() {
+        if (!downloading || downloading.id !== l.id) return;
+        var k = gotParts.length;
+        if (parts && k >= parts.length) { finished(gotParts[0].path, partBase); return; }
+        var pname = parts ? l.id + '.p' + pad2(parts[k].n) + '.mkv' : name;
+        if (parts) { try { dir.deleteFile(dir.fullPath + '/' + pname, function () { }, function () { }); } catch (e) { } }
+        try {
+          if (!parts || k === 0)
+            pcLog('download ' + l.id + ' → ' + dest + '/' + pname + ' (' + fmtSize(l.sizeBytes) + ', legendas: ' + got.length + (parts ? ', ' + parts.length + ' partes' : '') + ')');
+          var t0 = Date.now();
+          var req = new tizen.DownloadRequest(server + '/files/' + pname, dest, pname);
+          downloading.dlId = tizen.download.start(req, {
+            onprogress: function (did, received, total) {
+              if (!downloading) return;
+              downloading.received = partBase + received;
+              // o "total" do gestor de downloads às vezes vem errado (= o que já recebeu): usa o tamanho exato que o PC indica
+              if (!l.sizeIsEstimate && l.sizeBytes > 0) downloading.total = l.sizeBytes;
+              else if (!parts && total > received) downloading.total = total;
+              paintProgress(l.id);
+              if (Date.now() - lastReport > 1500) { lastReport = Date.now(); report(l.id, { p: dlFraction() }); }
+            },
+            oncompleted: function (did, fullPath) {
+              if (!parts) { finished(fullPath, downloading ? (downloading.total || downloading.received) : 0); return; }
+              var bytes = parts[k].bytes || 0;
+              pcLog('download ' + l.id + ': parte ' + (k + 1) + ' de ' + parts.length + ' na pen (' + fmtSize(bytes) + ', ' +
+                    (bytes / 1048576 / ((Date.now() - t0) / 1000)).toFixed(1) + ' MB/s)');
+              partBase += bytes;
+              gotParts.push({ path: fullPath, uri: /^\//.test(fullPath) ? 'file://' + fullPath : null, start: parts[k].start, dur: parts[k].duration });
+              nextPart();
+            },
+            onfailed: function (did, err) {
+              var msg = (err && (err.message || err.name)) || 'erro';
+              downloading = null;
+              delete files[l.id]; store.set('files', files);
+              retryAfter[l.id] = Date.now() + 30000;
+              // explica as falhas mais comuns: pen cheia, pen desligada
+              readUsb(function () {
+                var text = usb && usb.total && usb.free < 200 * 1048576 ? 'Sem espaço no USB (' + fmtSize(usb.free) + ' livres)'
+                         : !usb ? 'O armazenamento USB foi desligado' : 'A receção falhou (' + msg + ') — vai tentar outra vez';
+                report(l.id, { error: text });
+                render();
+              });
+            },
+            oncanceled: function () { downloading = null; }
+          });
+        } catch (e) {
+          pcLog('download ' + l.id + ': ' + e.message);
+          downloading = null;
+          retryAfter[l.id] = Date.now() + 30000;
+          report(l.id, { error: e.message });
+        }
+      }
+      function finished(fullPath, size) {
+        downloading = null;
+        var uri = /^\//.test(fullPath) ? 'file://' + fullPath : null;
+        files[l.id] = { done: true, path: fullPath, uri: uri, size: size, subs: got, parts: parts ? gotParts : null };
+        store.set('files', files);
+        if (!uri) resolveUri(l.id, fullPath);
+        report(l.id, { done: 1, size: size });
+        readUsb();
+        render();
+        toast('No USB: ' + l.title);
+        pumpDownloads();
+      }
+      nextSub();
     }, function (msg) { pcLog('pasta: ' + msg); report(l.id, { error: msg }); retryAfter[l.id] = Date.now() + 30000; });
   }
 
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
   // ---------- imagens dos tiles (guardadas na pen ao lado do vídeo) ----------
   function thumbSrc(l) {
+    if (l.disk) return null;
     var f = files[l.id];
     if (f && f.thumbUri) return f.thumbUri;
     if (l.thumbnail && server && online) return server + '/thumbs/' + l.id + '.jpg';
@@ -315,7 +528,8 @@
 
   function cancelDownload() {
     if (!downloading) return;
-    try { tizen.download.cancel(downloading.dlId); } catch (e) { }
+    downloading.abort = true;
+    try { if (downloading.dlId) tizen.download.cancel(downloading.dlId); } catch (e) { }
     var id = downloading.id;
     downloading = null;
     deleteLocal(id);
@@ -330,23 +544,27 @@
   // ---------- estado de cada tile ----------
   // { text, progress (0–1 ou null), playable, cls }
   function tileState(l) {
+    if (l.disk) {
+      var at0 = positions[l.id];
+      return { text: 'No disco · ' + fmtSize(l.sizeBytes) + (at0 ? ' · continuar em ' + fmt(at0) : ''), progress: null, playable: true, cls: 'ok' };
+    }
     var f = files[l.id];
     if (f && f.done) {
       // na pen: tamanho em texto (sem barra); e onde ficou, se já foi começado
       var at = positions[l.id], size = fmtSize(f.size || l.sizeBytes);
-      return { text: 'Na pen USB' + (size ? ' · ' + size : '') + (at ? ' · continuar em ' + fmt(at) : ''), progress: null, playable: true, cls: 'ok' };
+      return { text: 'No USB' + (size ? ' · ' + size : '') + (at ? ' · continuar em ' + fmt(at) : ''), progress: null, playable: true, cls: 'ok' };
     }
     if (downloading && downloading.id === l.id) {
       var p = dlFraction();
-      return { text: 'A receber na pen · ' + Math.round(p * 100) + '%', progress: p, playable: false, cls: '' };
+      return { text: 'A receber no USB · ' + Math.round(p * 100) + '%' + (downloading.total ? ' · ' + fmtSize(downloading.received) + ' de ' + fmtSize(downloading.total) : ''), progress: p, playable: false, cls: '' };
     }
     if (l.status === 'preparing') return { text: (l.convert ? 'A converter no PC' : 'A preparar no PC') + ' · ' + Math.round((l.progress || 0) * 100) + '%', progress: l.progress || 0, playable: false, cls: '' };
     if (l.status === 'failed') return { text: l.error || 'Falhou', progress: null, playable: false, cls: 'err' };
-    if (l.status === 'ontv') return { text: 'Não está nesta pen', progress: null, playable: false, cls: 'err' };
+    if (l.status === 'ontv') return { text: 'Não está neste USB', progress: null, playable: false, cls: 'err' };
     if (l.status === 'ready') {
       if (!online) return { text: 'PC desligado — envio em pausa', progress: 0, playable: false, cls: '' };
-      if (!usb) return { text: 'Liga uma pen USB à TV', progress: 0, playable: false, cls: 'err' };
-      return { text: l.error || 'Na fila para a pen', progress: 0, playable: false, cls: l.error ? 'err' : '' };
+      if (!usb) return { text: 'Liga uma pen ou um disco USB à TV', progress: 0, playable: false, cls: 'err' };
+      return { text: l.error || 'Na fila para o USB', progress: 0, playable: false, cls: l.error ? 'err' : '' };
     }
     return { text: '', progress: null, playable: false, cls: '' };
   }
@@ -359,13 +577,16 @@
     '<path d="M6 6l1 13.2A2 2 0 0 0 9 21h6a2 2 0 0 0 2-1.8L18 6"/><path d="M10 10.5v6"/><path d="M14 10.5v6"/></svg>';
 
   function sizeOf(l) {
+    if (l.disk) return fmtSize(l.sizeBytes) || 'Vídeo';
     var f = files[l.id];
     var b = (f && f.size) || l.sizeBytes;
     return b ? (l.sizeIsEstimate && !(f && f.done) ? '≈ ' : '') + fmtSize(b) : 'Vídeo';
   }
 
   function render() {
-    var keepId = links[focus.index] && links[focus.index].id;
+    var keepId = shown[focus.index] && shown[focus.index].id;
+    shown = allItems();
+    var links = shown; // daqui para baixo: a lista mostrada
     var html = '';
     for (var i = 0; i < links.length; i++) {
       var l = links[i], st = tileState(l);
@@ -403,8 +624,8 @@
 
   // atualiza só a barra/texto do tile (o download avança muitas vezes por segundo)
   function paintProgress(id) {
-    for (var i = 0; i < links.length; i++) if (links[i].id === id) {
-      var st = tileState(links[i]), p = $('p' + i), s = $('s' + i);
+    for (var i = 0; i < shown.length; i++) if (shown[i].id === id) {
+      var st = tileState(shown[i]), p = $('p' + i), s = $('s' + i);
       if (!p) { render(); return; }
       p.style.width = Math.round((st.progress || 0) * 100) + '%';
       if (s) s.textContent = st.text;
@@ -414,24 +635,26 @@
   function paintFocus() {
     var els = document.querySelectorAll('.tile, .del');
     for (var i = 0; i < els.length; i++) els[i].classList.remove('focus');
-    if (!links.length) return;
+    if (!shown.length) return;
     var el = $((focus.part === 'del' ? 'd' : 't') + focus.index);
     if (el) el.classList.add('focus');
     if (focus.part === 'del' && $('t' + focus.index)) $('t' + focus.index).classList.add('focus');
-    var row = Math.floor(focus.index / COLS), rowH = 452, visibleRows = 2;
+    // altura de uma linha de cartões (medida) e quantas cabem no ecrã
+    var t0 = $('t0'), rowH = t0 ? t0.offsetHeight + 24 : 330, visibleRows = Math.max(1, Math.floor(820 / rowH));
+    var row = Math.floor(focus.index / COLS);
     var top = Math.max(0, row - (visibleRows - 1)) * rowH;
     $('grid').style.transform = 'translateY(' + (-top) + 'px)';
   }
 
   function moveFocus(key) {
-    if (!links.length) return;
+    if (!shown.length) return;
     var i = focus.index;
-    if (key === KEY.LEFT && i % COLS > 0) i--;
-    else if (key === KEY.RIGHT && i % COLS < COLS - 1 && i + 1 < links.length) i++;
+    if (key === KEY.LEFT && i % COLS > 0) { i--; if (shown[i].disk) focus.part = 'tile'; }
+    else if (key === KEY.RIGHT && i % COLS < COLS - 1 && i + 1 < shown.length) { i++; if (shown[i].disk) focus.part = 'tile'; }
     else if (key === KEY.DOWN) {
       if (focus.part === 'tile') { focus.part = 'del'; paintFocus(); return; }
-      if (i + COLS < links.length) { i += COLS; focus.part = 'tile'; }
-      else if (Math.floor(i / COLS) < Math.floor((links.length - 1) / COLS)) { i = links.length - 1; focus.part = 'tile'; }
+      if (i + COLS < shown.length) { i += COLS; focus.part = 'tile'; }
+      else if (Math.floor(i / COLS) < Math.floor((shown.length - 1) / COLS)) { i = shown.length - 1; focus.part = 'tile'; }
     } else if (key === KEY.UP) {
       if (focus.part === 'del') { focus.part = 'tile'; paintFocus(); return; }
       if (i - COLS >= 0) { i -= COLS; focus.part = 'del'; }
@@ -442,12 +665,14 @@
 
   // ---------- apagar ----------
   function askDelete() {
-    var l = links[focus.index];
+    var l = shown[focus.index];
     if (!l) return;
     mode = 'confirm';
     confirmChoice = 1; // por segurança, começa em "Cancelar"
     confirmId = l.id;
-    $('confirmTitle').textContent = l.title + (files[l.id] && files[l.id].done ? ' — sai também da pen USB' : '');
+    $('confirmTitle').textContent = l.disk
+      ? l.title + ' — o ficheiro é apagado do disco USB (pasta Movies), com as legendas dele. Não dá para desfazer.'
+      : l.title + (files[l.id] && files[l.id].done ? ' — sai também do USB' : '');
     $('confirm').className = 'modal';
     paintConfirm();
   }
@@ -459,6 +684,7 @@
     $('confirm').className = 'modal hidden';
     mode = 'grid';
     if (!doDelete) return;
+    for (var d = 0; d < disk.length; d++) if (disk[d].id === confirmId) { deleteDiskMovie(disk[d]); return; }
     var idx = -1;
     for (var i = 0; i < links.length; i++) if (links[i].id === confirmId) idx = i;
     if (idx < 0) return;
@@ -474,6 +700,36 @@
     toast('Apagado: ' + l.title);
   }
 
+  // filme da pasta Movies: apaga o ficheiro (e as legendas .srt dele) do disco
+  function deleteDiskMovie(l) {
+    var path = l.path, dirPath = path.slice(0, path.lastIndexOf('/'));
+    var victims = [path].concat((l.subs || []).map(function (o) { return o.path; }).filter(function (p) { return p && p.indexOf(dirPath + '/') === 0; }));
+    if (Player.isOpen() && Player.currentId() === l.id) Player.close();
+    try {
+      tizen.filesystem.resolve(dirPath, function (dir) {
+        var left = victims.length, failed = null;
+        victims.forEach(function (v) {
+          try {
+            dir.deleteFile(v, next, function (e) { if (v === path) failed = e && e.message || 'erro'; next(); });
+          } catch (e) { if (v === path) failed = e.message; next(); }
+        });
+        function next() {
+          if (--left) return;
+          if (failed) { toast('Não foi possível apagar do disco (' + failed + ').'); pcLog('apagar ' + path + ': ' + failed); return; }
+          disk = disk.filter(function (x) { return x.id !== l.id; });
+          store.set('disk', disk);
+          if (positions[l.id]) { delete positions[l.id]; store.set('positions', positions); }
+          if (focus.index >= allItems().length) focus.index = Math.max(0, allItems().length - 1);
+          focus.part = 'tile';
+          render();
+          readUsb();
+          toast('Apagado do disco: ' + l.title);
+          pcLog('apagado do disco: ' + path);
+        }
+      }, function (e) { toast('Não foi possível abrir a pasta no disco (' + (e && e.message) + ').'); }, 'rw');
+    } catch (e) { toast('Não foi possível apagar do disco (' + e.message + ').'); }
+  }
+
   // Play pedido no PC: abre esse vídeo, uma só vez por pedido e só se for recente.
   var lastPlaySeq = store.get('lastPlaySeq', 0);
   function handlePlayRequest(p) {
@@ -481,19 +737,17 @@
     lastPlaySeq = p.seq;
     store.set('lastPlaySeq', lastPlaySeq);
     if (p.ageSec > 60) return;
-    for (var i = 0; i < links.length; i++) if (links[i].id === p.id) { focus.index = i; focus.part = 'tile'; }
+    for (var i = 0; i < shown.length; i++) if (shown[i].id === p.id) { focus.index = i; focus.part = 'tile'; }
     var l = find(p.id);
     if (!l) return;
     if (mode === 'confirm') closeConfirm(false);
     if (mode === 'resume') closeResume(false);
-    if (mode === 'player') closePlayer();
+    if (Player.isOpen()) Player.close();
     render();
     openLink(l);
   }
 
   // ---------- leitor (vídeo da pen USB) ----------
-  var player = null;
-  var fadeTimer = null;
 
   // Vídeo já começado: pergunta "Continuar em mm:ss" / "Ver do início" (padrão das apps de TV).
   var resumeLink = null, resumeChoice = 0;
@@ -520,94 +774,32 @@
 
   /// <param name="startAt">segundos; omitido = pergunta se já tinha começado</param>
   function openLink(l, startAt) {
-    var f = files[l.id];
-    if (!f || !f.done || !f.uri) { toast(tileState(l).text || 'Este vídeo ainda não está na pen.'); return; }
+    var f = fileOf(l);
+    if (!f || !f.done || !f.uri) { toast(tileState(l).text || 'Este vídeo ainda não está no USB.'); return; }
+    // como no TV Player: continua onde ficou (com aviso; o vermelho volta ao início)
     if (startAt === undefined) {
-      if (positions[l.id]) { askResume(l); return; }
-      startAt = 0;
+      var at = positions[l.id] || 0, dur = l.durationSec || 0;
+      startAt = at > 10 && (!dur || at < dur - 60) ? at : 0;
     }
-
     mode = 'player';
-    player = { id: l.id, time: 0, dur: l.durationSec || 0, playing: false, title: l.title };
-    $('player').className = 'player';
-    $('playerMsg').className = 'player-msg hidden';
-    $('spinner').className = 'spinner';
-    $('ctlTitle').textContent = l.title;
-    updateControls();
-    showControls();
-
-    var v = document.createElement('video');
-    v.src = f.uri;
-    v.autoplay = true;
-    // continuar onde ficou (escolhido no diálogo)
-    if (startAt > 0) {
-      v.addEventListener('loadedmetadata', function () { try { v.currentTime = startAt; } catch (e) { } });
-    }
-    var lastSave = 0;
-    v.addEventListener('timeupdate', function () {
-      if (!player) return;
-      player.time = v.currentTime;
-      if (isFinite(v.duration) && v.duration > 0) player.dur = v.duration;
-      updateControls();
-      if (Date.now() - lastSave > 5000) { lastSave = Date.now(); savePosition(); } // também se a TV for desligada a meio
+    Player.open({
+      link: l, file: f, startAt: startAt, server: online ? server : null, log: pcLog,
+      onProgress: function (t, dur) { savePosition(l.id, t, dur, false); },
+      onClose: function (t, dur, ended) {
+        savePosition(l.id, t, dur, ended);
+        mode = 'grid';
+        render();
+      }
     });
-    v.addEventListener('playing', function () { if (player) { player.playing = true; $('spinner').className = 'spinner hidden'; updateControls(); } });
-    v.addEventListener('pause', function () { if (player) { player.playing = false; updateControls(); showControls(); } });
-    v.addEventListener('waiting', function () { $('spinner').className = 'spinner'; });
-    v.addEventListener('ended', function () { if (player) player.ended = true; closePlayer(); });
-    v.addEventListener('error', function () {
-      pcLog('leitor: erro ao abrir ' + f.uri);
-      playerError('A TV não conseguiu abrir o vídeo da pen.<br>Confirma que a pen USB está ligada · <b>Voltar</b> sai');
-    });
-    $('stage').innerHTML = '';
-    $('stage').appendChild(v);
-    player.el = v;
-  }
-
-  function playerError(msg) {
-    if (!player) return;
-    player.error = true;
-    $('spinner').className = 'spinner hidden';
-    $('playerMsg').innerHTML = msg;
-    $('playerMsg').className = 'player-msg';
-    showControls();
-  }
-
-  function togglePlay() {
-    if (!player) return;
-    if (player.el.paused) player.el.play(); else player.el.pause();
-    showControls();
-  }
-
-  function seek(delta) {
-    if (!player || !player.dur) return;
-    var t = Math.max(0, Math.min(player.dur - 1, player.time + delta));
-    player.time = t;
-    player.el.currentTime = t;
-    updateControls();
-    showControls();
   }
 
   // Posição de cada vídeo (id → segundos). Perto do fim (ou no fim) volta ao início na próxima vez.
   var positions = store.get('positions', {});
-  function savePosition() {
-    if (!player) return;
-    var t = player.time || 0;
-    if (player.ended || (player.dur && t > player.dur - 30) || t < 10) delete positions[player.id];
-    else positions[player.id] = Math.floor(t);
+  function savePosition(id, t, dur, ended) {
+    t = t || 0;
+    if (ended || (dur && t >= dur - 120)) delete positions[id];
+    else if (t > 10) positions[id] = Math.floor(t);
     store.set('positions', positions);
-  }
-
-  function closePlayer() {
-    if (!player) return;
-    savePosition();
-    try { player.el.pause(); player.el.removeAttribute('src'); player.el.load(); } catch (e) { }
-    clearTimeout(fadeTimer);
-    $('stage').innerHTML = '';
-    $('player').className = 'player hidden';
-    player = null;
-    mode = 'grid';
-    render();
   }
 
   function fmt(s) {
@@ -615,55 +807,12 @@
     var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
     return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
   }
-  function updateControls() {
-    if (!player) return;
-    var p = player.dur ? Math.min(1, player.time / player.dur) : 0;
-    $('ctlFill').style.width = (p * 100) + '%';
-    $('ctlKnob').style.left = (p * 100) + '%';
-    $('ctlTime').textContent = fmt(player.time);
-    $('ctlDur').textContent = fmt(player.dur);
-    $('ctlPlay').textContent = player.playing ? '❚❚' : '▶';
-  }
-
-  // Controlos (padrão das TVs): aparecem com qualquer tecla; desaparecem após 4 s sem teclas enquanto o vídeo
-  // está a tocar; ficam visíveis em pausa, a carregar, ou com erro.
-  var controlsVisible = true;
-  var HIDE_MS = 4000;
-  function showControls() {
-    controlsVisible = true;
-    $('controls').className = 'controls';
-    $('player').style.cursor = '';
-    scheduleHide();
-  }
-  function scheduleHide() {
-    clearTimeout(fadeTimer);
-    fadeTimer = setTimeout(function () {
-      if (!player) return;
-      if (player.playing && !player.error) hideControls(); else scheduleHide();
-    }, HIDE_MS);
-  }
-  function hideControls() {
-    controlsVisible = false;
-    $('controls').className = 'controls faded';
-    $('player').style.cursor = 'none';
-  }
 
   // ---------- teclas ----------
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode;
     if (mode === 'player') {
-      if (k === KEY.BACK || k === KEY.STOP) closePlayer();
-      else if (player && player.error) { /* só Voltar */ }
-      else if (!controlsVisible && (k === KEY.ENTER || k === KEY.UP || k === KEY.DOWN)) showControls();
-      else if (k === KEY.ENTER || k === KEY.PLAYPAUSE) togglePlay();
-      else if (k === KEY.PLAY) { player.el.play(); showControls(); }
-      else if (k === KEY.PAUSE) { player.el.pause(); showControls(); }
-      else if (k === KEY.LEFT) seek(-10);
-      else if (k === KEY.RIGHT) seek(10);
-      else if (k === KEY.RW) seek(-30);
-      else if (k === KEY.FF) seek(30);
-      else if (k === KEY.RED) { player.el.currentTime = 0; player.time = 0; updateControls(); showControls(); toast('Do início'); }
-      else showControls();
+      if (Player.isOpen()) Player.key(k, KEY); else mode = 'grid';
       e.preventDefault();
       return;
     }
@@ -682,7 +831,7 @@
       return;
     }
     if (k === KEY.LEFT || k === KEY.RIGHT || k === KEY.UP || k === KEY.DOWN) moveFocus(k);
-    else if (k === KEY.ENTER) { if (focus.part === 'del') askDelete(); else if (links[focus.index]) openLink(links[focus.index]); }
+    else if (k === KEY.ENTER) { if (focus.part === 'del') askDelete(); else if (shown[focus.index]) openLink(shown[focus.index]); }
     else if (k === KEY.RED) askDelete();
     else if (k === KEY.BACK) { try { tizen.application.getCurrentApplication().exit(); } catch (x) { } }
     else return;
@@ -695,7 +844,7 @@
     var t = e.target;
     while (t && t !== document.body) {
       if (t.id && /^d\d+$/.test(t.id)) { focus.index = +t.id.slice(1); focus.part = 'del'; paintFocus(); askDelete(); return; }
-      if (t.id && /^t\d+$/.test(t.id)) { focus.index = +t.id.slice(1); focus.part = 'tile'; paintFocus(); openLink(links[focus.index]); return; }
+      if (t.id && /^t\d+$/.test(t.id)) { focus.index = +t.id.slice(1); focus.part = 'tile'; paintFocus(); openLink(shown[focus.index]); return; }
       t = t.parentNode;
     }
   });
@@ -709,10 +858,11 @@
   }
 
   // ---------- arranque ----------
-  try {
-    tizen.tvinputdevice.registerKeyBatch(['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop',
-      'MediaFastForward', 'MediaRewind', 'ColorF0Red']);
-  } catch (e) { }
+  // uma a uma: se a TV não tiver uma das teclas, as outras ficam registadas na mesma
+  ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaFastForward', 'MediaRewind',
+   'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue'].forEach(function (k) {
+    try { tizen.tvinputdevice.registerKey(k); } catch (e) { }
+  });
   window.addEventListener('appcontrol', function () { readLaunchData(); });
 
   // downloads interrompidos (a app fechou a meio): recomeçam do zero
@@ -724,4 +874,7 @@
   setOnline(false);
   readUsb(function () { poll(); });
   setInterval(function () { readUsb(); }, 30000);
+  scanDisks();
+  setInterval(scanDisks, 120000);
+  try { tizen.filesystem.addStorageStateChangeListener(function () { setTimeout(function () { readUsb(); scanDisks(); }, 1500); }); } catch (e) { }
 })();

@@ -12,7 +12,7 @@
       <img src="icon.png" alt="">
       <div>
         <h1>mysamsung</h1>
-        <p>Vídeos na pen USB da TV</p>
+        <p>Vídeos no armazenamento USB da TV</p>
       </div>
     </div>
     <div class="right">
@@ -25,7 +25,7 @@
     <div id="empty" class="empty hidden">
       <div class="empty-icon">▶</div>
       <h2>Ainda não há vídeos</h2>
-      <p>Abre o <b>mysamsung Manager</b> no PC, cola o link de um vídeo (.mp4, .mkv…) e carrega em <b>Enviar para a TV</b>.<br>O vídeo fica na pen USB e vê-se sem o PC.</p>
+      <p>Abre o <b>mysamsung Manager</b> no PC, cola o link de um vídeo (.mp4, .mkv…) e carrega em <b>Enviar para a TV</b>.<br>O vídeo fica no armazenamento USB da TV e vê-se sem o PC.<br>Ou liga à TV um disco com os filmes numa pasta <b>Movies</b>.</p>
     </div>
   </main>
 
@@ -38,7 +38,7 @@
 
   <!-- espaço na pen USB (canto inferior direito) -->
   <div id="usbBox" class="usb">
-    <div class="usb-text"><span id="usbLabel">Pen USB</span><span id="usbNums"></span></div>
+    <div class="usb-text"><span id="usbLabel">Armazenamento USB</span><span id="usbNums"></span></div>
     <div class="usb-bar"><div id="usbFill" class="usb-fill"></div></div>
   </div>
 
@@ -66,28 +66,56 @@
     </div>
   </div>
 
-  <!-- leitor -->
+  <!-- leitor (player.js) — mesmo desenho do TV Player do PC -->
   <div id="player" class="player hidden">
     <div id="stage" class="stage"></div>
-    <div id="spinner" class="spinner"></div>
+    <div id="pSubs" class="psubs"></div>
+    <div id="spinner" class="spinner hidden"></div>
+    <div id="pFlash" class="pflash out"></div>
+    <div id="pToast" class="ptoast hidden"></div>
     <div id="playerMsg" class="player-msg hidden"></div>
-    <div id="controls" class="controls">
-      <div class="ctl-title" id="ctlTitle"></div>
-      <div class="ctl-row">
-        <div id="ctlPlay" class="ctl-play">❚❚</div>
-        <span id="ctlTime" class="ctl-time">0:00</span>
-        <div class="bar"><div id="ctlFill" class="fill"></div><div id="ctlKnob" class="knob"></div></div>
-        <span id="ctlDur" class="ctl-time">0:00</span>
+
+    <div id="pControls" class="pcontrols">
+      <div class="ptimeline">
+        <span id="pTime" class="ptime">0:00:00</span>
+        <div id="pBar" class="pbar">
+          <div class="ptrack"><div id="pFill" class="pfill"></div></div>
+          <div id="pKnob" class="pknob"></div>
+          <div id="pBubble" class="pbubble hidden"></div>
+        </div>
+        <span id="pDur" class="ptime right">0:00:00</span>
       </div>
-      <div class="ctl-hints">
-        <span><b>OK</b> pausa / continua</span><span><b>◀ ▶</b> 10 s</span><span><b>⏪ ⏩</b> 30 s</span><span><b class="red">●</b> do início</span><span><b>Voltar</b> sair</span>
+      <div class="prow">
+        <div class="pgroup">
+          <div id="btn-back" class="pbtn"></div>
+          <div id="btn-play" class="pbtn big"></div>
+          <div id="btn-fwd" class="pbtn"></div>
+          <div id="btn-stop" class="pbtn gap"></div>
+          <div id="btn-mute" class="pbtn gap2"></div>
+          <div id="btn-vol" class="pvol"><div class="ptrack"><div id="pVolFill" class="pfill"></div></div><div id="pVolKnob" class="pknob"></div></div>
+          <span id="pVolText" class="pvoltext"></span>
+        </div>
+        <div class="pcenter">
+          <div id="pTitle" class="ptitle-main"></div>
+          <div id="pInfo" class="pinfo"></div>
+        </div>
+        <div class="pgroup">
+          <div id="btn-subs" class="pbtn"></div>
+          <div id="btn-audio" class="pbtn"></div>
+          <div id="btn-aspect" class="pbtn"></div>
+        </div>
       </div>
     </div>
+
+    <div id="pMenu" class="pmenu hidden"></div>
   </div>
 
   <div id="toast" class="toast hidden"></div>
 
+  <script src="$WEBAPIS/webapis/webapis.js"></script>
   <script src="config.js"></script>
+  <script src="mkv.js"></script>
+  <script src="player.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

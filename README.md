@@ -6,9 +6,20 @@ App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os
 
 - O PC prepara um MP4 que a TV lê (copia ou converte, ex.: AV1 → H.264); a TV descarrega-o para a pen
   (`/opt/media/USBDriveA1/mysamsung`), com barra de progresso no tile; a imagem do tile também fica na pen.
+- **Pasta Movies:** num disco ou pen ligado à TV, os vídeos da pasta `Movies` (na raiz, com subpastas) aparecem na grelha
+  a seguir aos do PC, com os `.srt` ao lado (`Filme.srt`, `Filme.pt.srt`…; língua pelo nome ou pelo texto). As faixas de
+  áudio e de legendas de dentro do `.mkv` vêm da TV. A app só os lê: nunca os apaga.
+- O leitor é igual ao do TV Player (mesmos ícones, barra, botões, menus LEGENDAS / ÁUDIO / RÁCIO DA IMAGEM e avisos).
+- Vídeos com mais de 2 GB chegam em partes (`id.p00.mkv`, `id.p01.mkv`…): o gestor de downloads desta TV (Tizen 4)
+  pára sempre aos 2 GB e a app também não consegue escrever ficheiros maiores. O leitor junta as partes num só filme
+  (tempo, barra e saltos contam o filme todo; passa sozinho à parte seguinte, com uma pausa de ~1 s).
 - Tiles com imagem, tamanho e estado; espaço da pen no canto inferior direito.
-- Leitor com controlos que se escondem (OK, ◀ ▶ 10 s, ⏪ ⏩ 30 s, vermelho = do início); continua onde parou
-  ("Continuar em mm:ss" / "Ver do início").
+- Leitor (`app/player.js`, AVPlay da Samsung: MP4 e MKV) com o desenho do TV Player do PC: barra de tempo, ⟲10 · ▶ · 10⟳ · ■,
+  título e informação ("Termina às…"), menus **Legendas** (Desligadas · encontradas para este filme · dentro do ficheiro ·
+  tamanho · atraso), **Áudio** e **Rácio da imagem** (Original, 16:9, 4:3, 21:9, Preencher, Esticar).
+  Legendas e áudio escolhidos pela língua preferida (a última escolhida; legendas em português por omissão) e lembrados por vídeo.
+  Comando: OK pausa, ◀ ▶ 10 s (acelera se ficar carregada), ⏪ ⏩ 30 s, verde = áudio, amarelo = legendas, azul = rácio,
+  vermelho = do início, Voltar sai. Continua onde parou ("Continuar em mm:ss" / "Ver do início").
 - Apagar (⬇ ou vermelho, com confirmação) tira o vídeo da pen e do PC.
 - O endereço do PC é gravado na app pelo `Instalar.ps1` (`config.js`).
 - `app/config.xml`: nome `mysamsung`, ID `MySmsngTv1.mysamsung`, perfil `tv-samsung`
