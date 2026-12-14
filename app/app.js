@@ -588,7 +588,8 @@
     var fs = lib.folders.slice().sort(byName);
     return fs.map(function (f) { return { kind: 'folder', id: 'folder:' + f.id, folder: f }; }).concat(pls, vids);
   }
-  function isVideo(it) { return !!it && !it.kind; }
+  // os vídeos do PC também têm "kind" ("video"): só pastas e playlists são outra coisa
+  function isVideo(it) { return !!it && it.kind !== 'folder' && it.kind !== 'playlist'; }
   function shownVideos() { return shown.filter(isVideo); }
   function selCount() { var n = 0; shownVideos().forEach(function (l) { if (selected[l.id]) n++; }); return n; }
   function allSelected() { var v = shownVideos(); return v.length > 0 && v.every(function (l) { return selected[l.id]; }); }
