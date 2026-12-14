@@ -132,5 +132,69 @@
     } catch (e) { done(null); }
   }
 
-  root.Mkv = { parse: parse, parseAt: parseAt, read: read };
+  // ---------- duração (segundos) de um MKV (Segment Info) ou MP4/MOV (caixa mvhd) ----------
+  function float(b, p, n) {
+    var buf = new ArrayBuffer(n), u = new Uint8Array(buf);
+    for (var i = 0; i < n; i++) u[i] = b[p + i];
+    var dv = new DataView(buf);
+    return n === 4 ? dv.getFloat32(0) : n === 8 ? dv.getFloat64(0) : 0;
+  }
+  function mkvDuration(b) {
+    var out = 0;
+    each(b, 0, b.length, function (id, d, n) {
+      if (id !== ID.SEGMENT) return;
+      each(b, d, Math.min(d + n, b.length), function (sid, sd, sn) {
+        if (sid === 0x1549A966) { // Info
+          var scale = 1000000, dur = 0;
+          each(b, sd, Math.min(sd + sn, b.length), function (iid, idd, inn) {
+            if (iid === 0x2AD7B1) scale = uint(b, idd, inn);       // TimecodeScale (ns)
+            else if (iid === 0x4489) dur = float(b, idd, inn);     // Duration (em unidades de TimecodeScale)
+          });
+          out = dur * scale / 1e9;
+          return false;
+        }
+        if (sid === ID.CLUSTER) return false;
+      });
+      return false;
+    });
+    return out > 0 && isFinite(out) ? out : 0;
+  }
+  function mp4Duration(b) {
+    // procura "mvhd" (o cabeçalho do filme: escala de tempo e duração)
+    for (var i = 4; i + 32 < b.length; i++) {
+      if (b[i] !== 0x6D || b[i + 1] !== 0x76 || b[i + 2] !== 0x68 || b[i + 3] !== 0x64) continue;
+      var p = i + 4, v = b[p], scale, dur;
+      if (v === 1) { scale = uint(b, p + 20, 4); dur = uint(b, p + 24, 8); }
+      else { scale = uint(b, p + 12, 4); dur = uint(b, p + 16, 4); }
+      if (scale > 0 && dur > 0) return dur / scale;
+    }
+    return 0;
+  }
+  var durCache = {};
+  function duration(path, cb) {
+    if (durCache[path]) { cb(durCache[path]); return; }
+    var isMkv = /\.(mkv|mka|webm)$/i.test(path), isMp4 = /\.(mp4|m4v|mov|3gp)$/i.test(path);
+    if ((!isMkv && !isMp4) || !root.tizen) { cb(0); return; }
+    function done(s) { if (s > 0) durCache[path] = s; cb(s || 0); }
+    try {
+      tizen.filesystem.resolve(path, function (f) {
+        f.openStream('r', function (fs) {
+          try {
+            var size = f.fileSize, head = fs.readBytes(Math.min(size, isMkv ? 262144 : 1048576));
+            var s = isMkv ? mkvDuration(head) : mp4Duration(head);
+            // MP4 sem "faststart": o mvhd está no fim do ficheiro
+            if (!s && isMp4 && size > head.length) {
+              var n = Math.min(size, 4194304);
+              fs.position = size - n;
+              s = mp4Duration(fs.readBytes(n));
+            }
+            fs.close();
+            done(s);
+          } catch (e) { try { fs.close(); } catch (e2) { } done(0); }
+        }, function () { done(0); }, 'UTF-8');
+      }, function () { done(0); }, 'r');
+    } catch (e) { done(0); }
+  }
+
+  root.Mkv = { parse: parse, parseAt: parseAt, read: read, duration: duration, mkvDuration: mkvDuration, mp4Duration: mp4Duration };
 })(typeof window !== 'undefined' ? window : this);

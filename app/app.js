@@ -39,8 +39,8 @@
   var files = store.get('files', {});                   // vídeos na pen: id → { path, uri, size, done }
   var pendingDeletes = store.get('pendingDeletes', []); // apagados com o PC desligado
   var lastJson = '';
-  var focus = { index: 0, part: 'tile' };               // part: 'tile' | 'del'
-  var mode = 'grid';                                    // 'grid' | 'confirm' | 'player'
+  var focus = { index: 0, part: 'tile', bar: 0 };       // part: 'tile' | 'sel' | 'del' | 'bar' (barra de ações)
+  var mode = 'grid';                                    // 'grid' | 'confirm' | 'resume' | 'pin' | 'menu' | 'name' | 'player'
   var confirmChoice = 0, confirmId = null;
   var online = false;
 
@@ -73,6 +73,9 @@
             onListChanged();
           }
           handlePlayRequest(data.play);
+          applyOps(data.ops);
+          // o PC não tem as pastas desta revisão (acabou de abrir, ou mudou algo): manda o estado
+          sendLib(!data.lib || data.lib.rev !== lib.rev || data.lib.drive !== (usb ? usb.label : null));
           pumpDownloads();
           pumpThumbs();
         }
@@ -136,10 +139,11 @@
           for (var j = 0; j < units.length; j++) if (units[j].type !== 'INTERNAL') { total += units[j].capacity; free += units[j].availableCapacity; }
           usb = st ? { label: st.label, total: total, free: free } : null;
           showUsb();
+          checkLib();
           if (cb) cb();
-        }, function () { usb = st ? { label: st.label, total: 0, free: 0 } : null; showUsb(); if (cb) cb(); });
-      }, function (e) { pcLog('listStorages: ' + (e && e.message)); usb = null; showUsb(); if (cb) cb(); });
-    } catch (e) { pcLog('readUsb: ' + e.message); if (cb) cb(); }
+        }, function () { usb = st ? { label: st.label, total: 0, free: 0 } : null; showUsb(); checkLib(); if (cb) cb(); });
+      }, function (e) { pcLog('listStorages: ' + (e && e.message)); usb = null; showUsb(); checkLib(); if (cb) cb(); });
+    } catch (e) { pcLog('readUsb: ' + e.message); checkLib(); if (cb) cb(); }
   }
 
   // barra do canto inferior direito: espaço usado / total da pen
@@ -327,6 +331,315 @@
   var shown = [];
   function allItems() { return links.concat(disk); }
   function fileOf(l) { return l.disk ? l.file : files[l.id]; }
+  function itemById(id) { var all = allItems(); for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i]; return null; }
+
+  // ---------- pastas (guardadas na pen; o PC vê-as e muda-as) ----------
+  // lib = { rev, folders: [{ id, name, pin }], folderOf: { idDoVídeo: idDaPasta } }; vídeo sem pasta = início.
+  // Fica na pen (mysamsung/library.json — vai com a pen) e numa cópia na TV por pen. "pin" é o hash do PIN
+  // (nunca o PIN), calculado da mesma forma no PC (TvLibrary.PinHash). O PC muda-a com "ops" (ver applyOp).
+  var LIB_FILE = 'library.json';
+  var lib = emptyLib(), libKey = null, libTimer = null;
+  var opSeq = store.get('opSeq', 0);          // última op do PC já aplicada
+  var openFolder = null;                       // pasta aberta agora; com PIN, só até sair (ao voltar a entrar pede outra vez)
+  var selected = {};                           // vídeos selecionados (id → true): loop ou mover
+  var pinFails = store.get('pinFails', {});    // id da pasta → { n, until } (5 erros → espera 30 s)
+
+  // playlists: [{ id, name, folder (null = início), ids }] — cada uma só aparece onde foi criada (início ou a sua pasta)
+  function emptyLib() { return { rev: 0, folders: [], folderOf: {}, playlists: [] }; }
+  function normLib(x) {
+    if (!x || typeof x !== 'object') return emptyLib();
+    return {
+      rev: +x.rev || 0,
+      folders: (x.folders instanceof Array ? x.folders : []).filter(function (f) { return f && f.id && f.name; })
+        .map(function (f) { return { id: String(f.id), name: String(f.name).slice(0, 40), pin: f.pin || null }; }),
+      folderOf: x.folderOf && typeof x.folderOf === 'object' ? x.folderOf : {},
+      playlists: (x.playlists instanceof Array ? x.playlists : []).filter(function (p) { return p && p.id && p.name; })
+        .map(function (p) { return { id: String(p.id), name: String(p.name).slice(0, 40), folder: p.folder || null, ids: (p.ids instanceof Array ? p.ids : []).map(String) }; })
+    };
+  }
+  function folderById(id) { for (var i = 0; i < lib.folders.length; i++) if (lib.folders[i].id === id) return lib.folders[i]; return null; }
+  function folderIdOf(vid) { var f = lib.folderOf[vid]; return f && folderById(f) ? f : null; }
+  function isLocked(f) { return !!(f && f.pin); }
+  function playlistById(id) { for (var i = 0; i < lib.playlists.length; i++) if (lib.playlists[i].id === id) return lib.playlists[i]; return null; }
+  function playlistsHere() { return lib.playlists.filter(function (p) { return p.folder === openFolder; }); }
+  // vídeos de uma playlist que existem agora (pela ordem dela)
+  function plVideos(p) { return p.ids.map(itemById).filter(function (l) { return !!l; }); }
+  // uma playlist só tem vídeos do sítio dela: um vídeo que muda de sítio sai das playlists do sítio antigo
+  // (assim uma playlist do início nunca dá um vídeo de uma pasta com PIN)
+  function prunePlaylists(L) {
+    L.playlists.forEach(function (p) {
+      if (p.folder && !L.folders.some(function (f) { return f.id === p.folder; })) p.folder = null; // pasta apagada → início
+      p.ids = p.ids.filter(function (id) {
+        var fid = L.folderOf[id] && L.folders.some(function (f) { return f.id === L.folderOf[id]; }) ? L.folderOf[id] : null;
+        return fid === p.folder;
+      });
+    });
+  }
+  function nextPlaylistName() {
+    var n = 1;
+    while (lib.playlists.some(function (p) { return p.folder === openFolder && p.name === 'Playlist ' + n; })) n++;
+    return 'Playlist ' + n;
+  }
+  function inLockedFolder(vid) { return isLocked(folderById(folderIdOf(vid))); }
+  function newId() { return 'f' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+
+  // pastas da pen ligada agora (cada pen tem as suas); chamado quando a pen muda
+  function checkLib() { if (libKey !== 'lib:' + (usb ? usb.label : '')) loadLib(); }
+  function loadLib() {
+    libKey = 'lib:' + (usb ? usb.label : '');
+    lib = normLib(store.get(libKey, null));
+    store.set('lastLibKey', libKey);
+    openFolder = null; selected = {};
+    if (mode !== 'player') render();
+    if (!usb) return;
+    withFolder(function (dir) {
+      var f = null;
+      try { f = dir.resolve(LIB_FILE); } catch (e) { }
+      if (!f) { if (lib.rev) writeLibFile(); return; }
+      f.readAsText(function (t) {
+        var onPen = null;
+        try { onPen = normLib(JSON.parse(t)); } catch (e) { }
+        // fica a mais recente: a da pen (mudada noutra TV) ou a cópia da TV (a pen não chegou a ser escrita)
+        if (onPen && onPen.rev > lib.rev) { lib = onPen; store.set(libKey, lib); if (mode !== 'player') render(); sendLibSoon(true); }
+        else if (!onPen || onPen.rev < lib.rev) writeLibFile();
+      }, function (e) { pcLog('pastas: ler ' + (e && e.message)); }, 'UTF-8');
+    }, function () { });
+  }
+  // toda a mudança passa por aqui: nova revisão → TV, pen e PC
+  function changeLib(fn) {
+    fn(lib);
+    prunePlaylists(lib);
+    lib.rev++;
+    store.set(libKey, lib);
+    clearTimeout(libTimer);
+    libTimer = setTimeout(writeLibFile, 400);
+    if (mode !== 'player') render();
+    sendLibSoon(false);
+  }
+  function writeLibFile() {
+    if (!usb) return;
+    var text = JSON.stringify(lib);
+    withFolder(function (dir) {
+      var f = null;
+      try { f = dir.resolve(LIB_FILE); } catch (e) { try { f = dir.createFile(LIB_FILE); } catch (e2) { pcLog('pastas: criar ' + e2.message); return; } }
+      f.openStream('w', function (s) {
+        try { s.write(text); } catch (e) { pcLog('pastas: escrever ' + e.message); }
+        try { s.close(); } catch (e) { }
+      }, function (e) { pcLog('pastas: abrir ' + (e && e.message)); }, 'UTF-8');
+    }, function () { });
+  }
+
+  // PIN → hash (16 hex). O mesmo cálculo no PC (TvLibrary.PinHash): duas FNV-1a de 32 bits, 2000 voltas.
+  function pinHash(fid, pin) {
+    var s = 'mysamsung-pin|' + fid + '|' + pin, a = 2166136261, b = 3735928559;
+    for (var r = 0; r < 2000; r++) {
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charCodeAt(i);
+        a = Math.imul(a ^ c, 16777619) >>> 0;
+        b = Math.imul(b ^ c, 16777619) >>> 0;
+      }
+      b = (b ^ a) >>> 0;
+    }
+    return ('0000000' + a.toString(16)).slice(-8) + ('0000000' + b.toString(16)).slice(-8);
+  }
+
+  // ---------- sincronização com o PC ----------
+  // A TV manda o estado (pastas + vídeos que mostra + o que está a dar) em POST /api/library; o PC manda "ops" no /api/links.
+  var lastLibSent = '', libSending = false, libForce = false;
+  function libPayload() {
+    var items = allItems().map(function (l) {
+      var st = tileState(l), f = fileOf(l);
+      return { id: l.id, title: l.title, disk: !!l.disk, source: l.source || '', size: (f && f.size) || l.sizeBytes || 0,
+               state: st.text, ok: st.playable, cls: st.cls, thumb: !!l.thumbnail, dur: Math.round(durOf(l)) };
+    });
+    var ps = Player.state();
+    return { rev: lib.rev, opSeq: opSeq, drive: usb ? usb.label : null, folders: lib.folders, folderOf: lib.folderOf, playlists: lib.playlists, items: items,
+             now: ps ? { id: ps.id, paused: ps.paused, loop: playlist ? (playlist.name ? playlist.name + ' · ' : '') + (playlist.i + 1) + ' de ' + playlist.ids.length : null } : null };
+  }
+  function sendLibSoon(force) { if (force) libForce = true; setTimeout(function () { sendLib(false); }, 50); }
+  function sendLib(force) {
+    if (!online || libSending) return;
+    if (force) libForce = true;
+    var body = JSON.stringify(libPayload());
+    if (!libForce && body === lastLibSent) return;
+    libSending = true; libForce = false;
+    var x = new XMLHttpRequest();
+    x.open('POST', server + '/api/library', true);
+    x.timeout = 8000;
+    x.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
+    x.onload = function () { libSending = false; if (x.status === 200) lastLibSent = body; else libForce = true; };
+    x.onerror = x.ontimeout = function () { libSending = false; libForce = true; };
+    try { x.send(body); } catch (e) { libSending = false; }
+  }
+
+  // ops do PC (cada uma com um número crescente; aplica-se uma só vez)
+  function applyOps(ops) {
+    if (!(ops instanceof Array) || !ops.length) return;
+    var max = opSeq;
+    ops.forEach(function (o) {
+      if (!o || !(o.seq > opSeq)) return;
+      if (o.seq > max) max = o.seq;
+      try { applyOp(o); } catch (e) { pcLog('op ' + o.type + ': ' + e.message); }
+    });
+    if (max !== opSeq) { opSeq = max; store.set('opSeq', opSeq); sendLibSoon(true); }
+  }
+  function applyOp(o) {
+    var f = o.id ? folderById(o.id) : null, fresh = !(o.ageSec > 60);
+    switch (o.type) {
+      case 'create':
+        if (!f && o.id && o.name) changeLib(function (L) { L.folders.push({ id: String(o.id), name: String(o.name).slice(0, 40), pin: o.pin || null }); });
+        break;
+      case 'rename':
+        if (f && o.name) changeLib(function () { f.name = String(o.name).slice(0, 40); });
+        break;
+      case 'pin':
+        if (f) changeLib(function () { f.pin = o.pin || null; });
+        break;
+      case 'move':
+        changeLib(function (L) {
+          var to = o.folder && folderById(o.folder) ? o.folder : null;
+          (o.ids || []).forEach(function (id) { if (to) L.folderOf[id] = to; else delete L.folderOf[id]; });
+        });
+        break;
+      case 'delfolder':
+        if (f) removeFolder(f);
+        break;
+      case 'plcreate':
+        if (o.id && o.name && !playlistById(o.id))
+          changeLib(function (L) { L.playlists.push({ id: String(o.id), name: String(o.name).slice(0, 40), folder: o.folder && folderById(o.folder) ? o.folder : null, ids: (o.ids || []).map(String) }); });
+        break;
+      case 'plrename':
+        var pr = playlistById(o.id);
+        if (pr && o.name) changeLib(function () { pr.name = String(o.name).slice(0, 40); });
+        break;
+      case 'plset':
+        var ps = playlistById(o.id);
+        if (ps) changeLib(function () { ps.ids = (o.ids || []).map(String); });
+        break;
+      case 'pldelete':
+        if (playlistById(o.id)) changeLib(function (L) { L.playlists = L.playlists.filter(function (x) { return x.id !== o.id; }); });
+        break;
+      case 'plplay':
+        var pp = playlistById(o.id);
+        if (pp && fresh) { closeOverlays(); playPlaylist(pp); }
+        break;
+      case 'delete':
+        if (o.vid && itemById(o.vid)) deleteVideo(o.vid);
+        break;
+      case 'loop':
+        if (fresh) { closeOverlays(); startLoop(o.ids || []); }
+        break;
+      case 'pause': case 'resume': case 'stop':
+        if (fresh) Player.control(o.type);
+        break;
+    }
+  }
+
+  // ---------- espaço e duração de uma pasta ----------
+  // Duração: a que o PC mediu; para os filmes do disco, lida do cabeçalho do ficheiro (ou do leitor, depois de vistos).
+  var durations = store.get('durations', {}); // id → segundos
+  var durBusy = false;
+  function durOf(l) { return l.durationSec || durations[l.id] || 0; }
+  function learnDuration(id, sec) {
+    if (!(sec > 0) || Math.abs((durations[id] || 0) - sec) < 1) return;
+    durations[id] = Math.round(sec);
+    store.set('durations', durations);
+  }
+  // filmes desta pasta sem duração: lê-a do ficheiro, um de cada vez
+  function pumpDurations() {
+    if (durBusy || !openFolder || !window.Mkv || !Mkv.duration) return;
+    var vids = shownVideos();
+    for (var i = 0; i < vids.length; i++) {
+      var l = vids[i], f = fileOf(l);
+      if (durOf(l) || !f || !f.done || !f.path || durations[l.id] === -1) continue;
+      durBusy = true;
+      (function (id, path) {
+        Mkv.duration(path, function (sec) {
+          durBusy = false;
+          if (sec > 0) learnDuration(id, sec); else { durations[id] = -1; store.set('durations', durations); } // não volta a tentar
+          if (mode !== 'player') renderBar();
+          pumpDurations();
+        });
+      })(l.id, f.path);
+      return;
+    }
+  }
+  function folderStats() {
+    var bytes = 0, secs = 0, unknown = 0, vids = shownVideos();
+    vids.forEach(function (l) {
+      var f = fileOf(l), d = durOf(l);
+      bytes += (f && f.size) || l.sizeBytes || 0;
+      if (d > 0) secs += d; else unknown++;
+    });
+    return { n: vids.length, bytes: bytes, secs: secs, unknown: unknown };
+  }
+  function fmtLong(sec) {
+    var m = Math.round(sec / 60), h = Math.floor(m / 60);
+    return h ? h + ' h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + ' min' : m + ' min';
+  }
+
+  // ---------- o que se mostra: pastas (só no início) e os vídeos daqui ----------
+  // início: pastas, playlists do início, vídeos sem pasta · numa pasta: playlists dela e os vídeos dela
+  function byName(a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; }
+  function shownItems() {
+    var vids = allItems().filter(function (l) { return folderIdOf(l.id) === openFolder; });
+    var pls = playlistsHere().sort(byName).map(function (p) { return { kind: 'playlist', id: 'pl:' + p.id, playlist: p }; });
+    if (openFolder) return pls.concat(vids);
+    var fs = lib.folders.slice().sort(byName);
+    return fs.map(function (f) { return { kind: 'folder', id: 'folder:' + f.id, folder: f }; }).concat(pls, vids);
+  }
+  function isVideo(it) { return !!it && !it.kind; }
+  function shownVideos() { return shown.filter(isVideo); }
+  function selCount() { var n = 0; shownVideos().forEach(function (l) { if (selected[l.id]) n++; }); return n; }
+  function allSelected() { var v = shownVideos(); return v.length > 0 && v.every(function (l) { return selected[l.id]; }); }
+
+  function enterFolder(f) {
+    var go = function () { openFolder = f.id; selected = {}; focus.index = 0; focus.part = 'tile'; render(); };
+    if (isLocked(f)) verifyPin(f, go); else go();
+  }
+  // sair da pasta = voltar a trancá-la (a próxima entrada pede o PIN)
+  function leaveFolder() {
+    var was = openFolder;
+    openFolder = null; selected = {};
+    render();
+    for (var i = 0; i < shown.length; i++) if (shown[i].folder && shown[i].folder.id === was) { focus.index = i; focus.part = 'tile'; }
+    paintFocus();
+  }
+
+  function removeFolder(f) {
+    changeLib(function (L) {
+      L.folders = L.folders.filter(function (x) { return x.id !== f.id; });
+      for (var k in L.folderOf) if (L.folderOf.hasOwnProperty(k) && L.folderOf[k] === f.id) delete L.folderOf[k];
+      delete pinFails[f.id]; store.set('pinFails', pinFails);
+      if (openFolder === f.id) { openFolder = null; selected = {}; }
+    });
+  }
+
+  // ---------- reprodução em loop dos vídeos selecionados ----------
+  var playlist = null; // { ids, i, name }
+  function playPlaylist(p) {
+    var ids = plVideos(p).map(function (l) { return l.id; });
+    if (!ids.length) { toast('A playlist «' + p.name + '» está vazia.'); return; }
+    startLoop(ids, p.name);
+  }
+  function startLoop(ids, name) {
+    ids = ids.filter(function (id) { var l = itemById(id); return l && tileState(l).playable; });
+    if (!ids.length) { toast('Nenhum dos vídeos escolhidos está pronto a ver.'); return; }
+    playlist = null;
+    if (Player.isOpen()) Player.close();
+    playlist = { ids: ids, i: 0, name: name || '' };
+    playAt(0);
+  }
+  function playAt(i) {
+    if (!playlist) return;
+    var n = playlist.ids.length;
+    for (var t = 0; t < n; t++) {
+      var k = (i + t) % n, l = itemById(playlist.ids[k]);
+      if (l && tileState(l).playable) { playlist.i = k; openLink(l, 0, { loop: (playlist.name ? playlist.name + ' · ' : '') + (k + 1) + ' de ' + n }); return; }
+    }
+    playlist = null;
+    toast('Os vídeos do loop já não estão disponíveis.');
+  }
 
   function deleteLocal(id) {
     var f = files[id];
@@ -462,7 +775,7 @@
         report(l.id, { done: 1, size: size });
         readUsb();
         render();
-        toast('No USB: ' + l.title);
+        if (!inLockedFolder(l.id)) toast('No USB: ' + l.title);
         pumpDownloads();
       }
       nextSub();
@@ -583,42 +896,152 @@
     return b ? (l.sizeIsEstimate && !(f && f.done) ? '≈ ' : '') + fmtSize(b) : 'Vídeo';
   }
 
-  function render() {
-    var keepId = shown[focus.index] && shown[focus.index].id;
-    shown = allItems();
-    var links = shown; // daqui para baixo: a lista mostrada
-    var html = '';
-    for (var i = 0; i < links.length; i++) {
-      var l = links[i], st = tileState(l);
-      html += '<div class="tile' + (st.playable ? '' : ' pending') + '" id="t' + i + '">' +
-                '<div class="thumb">' + (l.thumbnail ? '<img class="thumb-img" id="i' + i + '" alt="">' : '<div class="ph">▶</div>') +
-                  '<div class="badge">' + sizeOf(l) + '</div><div class="play">▶</div></div>' +
-                '<div class="info"><div class="title">' + esc(l.title) + '</div>' +
-                  '<div class="source">' + esc(l.source) + '</div>' +
-                  '<div class="state ' + st.cls + '" id="s' + i + '">' + esc(st.text) + '</div>' +
-                  (st.progress !== null ? '<div class="pbar"><div class="pfill" id="p' + i + '"></div></div>' : '') +
-                  '<div class="actions"><span class="hint">' + (st.playable ? 'OK ▶ ver' : '') + '</span>' +
-                  '<span class="del" id="d' + i + '" title="Apagar">' + TRASH_SVG + '</span></div>' +
-                '</div></div>';
+  // ícones (linhas, como o do lixo)
+  function svg(d, w) { return '<svg viewBox="0 0 24 24" width="' + (w || 26) + '" height="' + (w || 26) + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>'; }
+  var FOLDER_D = '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 9.7v8.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>';
+  var ICON = {
+    folder: svg(FOLDER_D, 72),
+    lock: svg('<rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>', 30),
+    newFolder: svg(FOLDER_D + '<path d="M12 11.5v5"/><path d="M9.5 14h5"/>'),
+    back: svg('<path d="M15 5l-7 7 7 7"/>'),
+    gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/>'),
+    selAll: svg('<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M8 12.2l2.8 2.8L16.5 9"/>'),
+    selNone: svg('<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/>'),
+    loop: svg('<path d="M17 2.5l3 3-3 3"/><path d="M4 11V9.5a4 4 0 0 1 4-4h12"/><path d="M7 21.5l-3-3 3-3"/><path d="M20 13v1.5a4 4 0 0 1-4 4H4"/>'),
+    move: svg(FOLDER_D + '<path d="M9 14h6"/><path d="M12.5 11.5L15 14l-2.5 2.5"/>'),
+    out: svg(FOLDER_D + '<path d="M15 14H9"/><path d="M11.5 11.5L9 14l2.5 2.5"/>', 22),
+    list: svg('<path d="M4 6h11M4 11h11M4 16h7"/><path d="M15.5 14.5v6l5-3z"/>'),
+    listBig: svg('<path d="M4 6h11M4 11h11M4 16h7"/><path d="M15.5 14.5v6l5-3z"/>', 72),
+    box: svg('<rect x="4" y="4" width="16" height="16" rx="3.5"/>', 22),
+    boxOn: svg('<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8 12.2l2.8 2.8L16.5 9"/>', 22),
+    check: svg('<path d="M6 12.5l4 4L18 8"/>', 22)
+  };
+
+  // barra de ações por cima da grelha (muda com o sítio e a seleção)
+  var barList = [];
+  function barButtons() {
+    var b = [];
+    if (openFolder) {
+      b.push({ id: 'back', icon: ICON.back, text: 'Voltar' });
+      b.push({ id: 'opts', icon: ICON.gear, text: 'Opções da pasta' });
+    } else b.push({ id: 'new', icon: ICON.newFolder, text: 'Nova pasta' });
+    b.push({ id: 'newpl', icon: ICON.list, text: 'Nova playlist' });
+    if (shownVideos().length) b.push(allSelected() ? { id: 'none', icon: ICON.selNone, text: 'Retirar seleção' } : { id: 'all', icon: ICON.selAll, text: 'Selecionar todos' });
+    var n = selCount();
+    if (n) {
+      // reproduzir os selecionados = criar uma playlist com eles ("Playlist N") e dá-la em loop
+      b.push({ id: 'loop', icon: ICON.loop, text: 'Reproduzir em loop (' + n + ')', primary: true });
+      if (playlistsHere().length) b.push({ id: 'addpl', icon: ICON.list, text: 'Juntar a playlist' });
+      b.push({ id: 'move', icon: ICON.move, text: 'Mover para pasta' });
     }
+    return b;
+  }
+  function renderBar() {
+    barList = barButtons();
+    var html = '';
+    for (var j = 0; j < barList.length; j++)
+      html += '<div class="tbtn' + (barList[j].primary ? ' primary' : '') + '" id="b' + j + '">' + barList[j].icon + '<span>' + esc(barList[j].text) + '</span></div>';
+    var f = openFolder && folderById(openFolder);
+    if (f) {
+      // dentro da pasta: espaço que ocupa e duração total dos vídeos
+      var st = folderStats();
+      var info = st.n === 1 ? '1 vídeo' : st.n + ' vídeos';
+      if (st.n) info += ' · ' + (fmtSize(st.bytes) || '0 MB') + ' · ' + (st.secs ? fmtLong(st.secs) : '—') +
+                        (st.unknown && st.secs ? ' (sem a duração de ' + st.unknown + ')' : '');
+      html += '<div class="crumb">' + (isLocked(f) ? ICON.lock : ICON.folder) + '<span class="cname">' + esc(f.name) + '</span>' +
+              '<span class="cinfo">' + esc(info) + '</span></div>';
+    }
+    $('bar').innerHTML = html;
+    if (focus.bar >= barList.length) focus.bar = Math.max(0, barList.length - 1);
+  }
+  function barAction(id) {
+    if (id === 'back') leaveFolder();
+    else if (id === 'opts') folderOptions();
+    else if (id === 'new') newFolder(null);
+    else if (id === 'all' || id === 'none') selectAll();
+    else if (id === 'loop') playSelection();
+    else if (id === 'newpl') newPlaylist();
+    else if (id === 'addpl') addSelectionToPlaylist();
+    else if (id === 'move') askMove();
+  }
+
+  function folderTile(f, i) {
+    var locked = isLocked(f), n = 0;
+    if (!locked) for (var k in lib.folderOf) if (lib.folderOf.hasOwnProperty(k) && lib.folderOf[k] === f.id && itemById(k)) n++;
+    // pasta com PIN: só o nome — nada sobre os vídeos que tem
+    return '<div class="tile folder' + (locked ? ' locked' : '') + '" id="t' + i + '">' +
+             '<div class="thumb"><div class="ficon">' + ICON.folder + '</div>' + (locked ? '<div class="flock">' + ICON.lock + '</div>' : '') + '</div>' +
+             '<div class="info"><div class="title">' + esc(f.name) + '</div>' +
+               '<div class="source">' + (locked ? 'Pasta protegida com PIN' : 'Pasta') + '</div>' +
+               '<div class="state">' + (locked ? '&nbsp;' : n + (n === 1 ? ' vídeo' : ' vídeos')) + '</div>' +
+               '<div class="actions"><span class="hint">OK abrir</span>' +
+               '<span class="acts"><span class="del" id="d' + i + '" title="Apagar pasta">' + TRASH_SVG + '</span></span></div>' +
+             '</div></div>';
+  }
+  function playlistTile(p, i) {
+    var v = plVideos(p), secs = 0;
+    v.forEach(function (l) { var d = durOf(l); if (d > 0) secs += d; });
+    var playing = playlist && playlist.name === p.name && Player.isOpen();
+    return '<div class="tile playlist" id="t' + i + '">' +
+             '<div class="thumb"><div class="ficon">' + ICON.listBig + '</div>' + (playing ? '<div class="badge">⟳ a dar</div>' : '') + '</div>' +
+             '<div class="info"><div class="title">' + esc(p.name) + '</div>' +
+               '<div class="source">Playlist</div>' +
+               '<div class="state">' + (v.length === 1 ? '1 vídeo' : v.length + ' vídeos') + (secs ? ' · ' + fmtLong(secs) : '') + '</div>' +
+               '<div class="actions"><span class="hint">OK opções</span>' +
+               '<span class="acts"><span class="del" id="d' + i + '" title="Apagar playlist">' + TRASH_SVG + '</span></span></div>' +
+             '</div></div>';
+  }
+  function videoTile(l, i) {
+    var st = tileState(l), on = !!selected[l.id];
+    return '<div class="tile' + (st.playable ? '' : ' pending') + (on ? ' selected' : '') + '" id="t' + i + '">' +
+             '<div class="thumb">' + (l.thumbnail ? '<img class="thumb-img" id="i' + i + '" alt="">' : '<div class="ph">▶</div>') +
+               '<div class="badge">' + sizeOf(l) + '</div><div class="play">▶</div><div class="chk">' + ICON.check + '</div></div>' +
+             '<div class="info"><div class="title">' + esc(l.title) + '</div>' +
+               '<div class="source">' + esc(l.source) + '</div>' +
+               '<div class="state ' + st.cls + '" id="s' + i + '">' + esc(st.text) + '</div>' +
+               (st.progress !== null ? '<div class="pbar"><div class="pfill" id="p' + i + '"></div></div>' : '') +
+               '<div class="actions"><span class="hint">' + (st.playable ? 'OK ▶ ver' : '') + '</span>' +
+               '<span class="acts"><span class="sel' + (on ? ' on' : '') + '" id="c' + i + '" title="Selecionar">' + (on ? ICON.boxOn : ICON.box) + '</span>' +
+               (openFolder ? '<span class="out" id="o' + i + '" title="Remover da pasta">' + ICON.out + '</span>' : '') +
+               '<span class="del" id="d' + i + '" title="Apagar">' + TRASH_SVG + '</span></span></div>' +
+             '</div></div>';
+  }
+
+  function render() {
+    if (openFolder && !folderById(openFolder)) { openFolder = null; selected = {}; }
+    var keepId = shown[focus.index] && shown[focus.index].id;
+    shown = shownItems();
+    for (var sid in selected) if (selected.hasOwnProperty(sid) && folderIdOf(sid) !== openFolder) delete selected[sid];
+    var items = shown, html = '';
+    for (var i = 0; i < items.length; i++)
+      html += items[i].kind === 'folder' ? folderTile(items[i].folder, i) : items[i].kind === 'playlist' ? playlistTile(items[i].playlist, i) : videoTile(items[i], i);
     $('grid').innerHTML = html;
     // largura das barras definida em código (o "style" dentro do HTML não era aplicado nesta TV → barra cheia)
-    for (var k = 0; k < links.length; k++) {
+    for (var k = 0; k < items.length; k++) {
+      if (!isVideo(items[k])) continue;
       var pb = $('p' + k);
-      if (pb) pb.style.width = Math.round((tileState(links[k]).progress || 0) * 100) + '%';
-      // imagem do tile também em código (styles escritos no HTML não eram aplicados nesta TV)
-      var im = $('i' + k);
+      if (pb) pb.style.width = Math.round((tileState(items[k]).progress || 0) * 100) + '%';
       // imagem do tile: a cópia na pen (funciona sem o PC); senão, a do PC por http. (Esta TV bloqueia imagens "data:".)
-      var src = thumbSrc(links[k]);
+      var im = $('i' + k), src = thumbSrc(items[k]);
       if (im && src) im.src = src;
       else if (im) im.style.display = 'none';
     }
-    $('empty').className = links.length ? 'empty hidden' : 'empty';
-    $('hints').className = links.length ? '' : 'hidden';
+    var f = openFolder && folderById(openFolder);
+    $('subtitle').textContent = f ? 'Pasta · ' + f.name : 'Vídeos no armazenamento USB da TV';
+    $('emptyTitle').textContent = f ? 'Esta pasta está vazia' : 'Ainda não há vídeos';
+    $('emptyText').innerHTML = f
+      ? 'No início, seleciona vídeos (<b>amarelo</b> ou ☐ no cartão) e escolhe <b>Mover para pasta</b>.'
+      : 'Abre o <b>mysamsung Manager</b> no PC, cola o link de um vídeo (.mp4, .mkv…) e carrega em <b>Enviar para a TV</b>.<br>O vídeo fica no armazenamento USB da TV e vê-se sem o PC.<br>Ou liga à TV um disco com os filmes numa pasta <b>Movies</b>.';
+    $('empty').className = items.length ? 'empty hidden' : 'empty';
+    $('hints').innerHTML = '<span><b>OK</b> ' + (f ? 'ver' : 'ver / abrir') + '</span><span><b class="yellow">●</b> selecionar</span>' +
+      (f ? '<span><b class="green">●</b> remover da pasta</span>' : '') + '<span><b>▶</b> loop dos selecionados</span><span><b class="red">●</b> apagar</span><span><b>Voltar</b> ' + (f ? 'sair da pasta' : 'sair') + '</span>';
+    renderBar();
+    pumpDurations();
     var idx = 0;
-    for (var j = 0; j < links.length; j++) if (links[j].id === keepId) idx = j;
-    focus.index = Math.min(idx, Math.max(0, links.length - 1));
-    if (!links.length) focus.part = 'tile';
+    for (var j = 0; j < items.length; j++) if (items[j].id === keepId) idx = j;
+    focus.index = Math.min(idx, Math.max(0, items.length - 1));
+    if (!items.length) focus.part = 'bar';
+    else if (focus.part !== 'tile' && focus.part !== 'bar' && actsOf(items[focus.index]).indexOf(focus.part) < 0) focus.part = 'del';
     paintFocus();
   }
 
@@ -632,72 +1055,164 @@
     }
   }
 
+  // seleção: muda só as classes (não volta a carregar as imagens)
+  function paintSelection() {
+    for (var i = 0; i < shown.length; i++) {
+      if (!isVideo(shown[i])) continue;
+      var on = !!selected[shown[i].id], t = $('t' + i), c = $('c' + i);
+      if (t) { if (on) t.classList.add('selected'); else t.classList.remove('selected'); }
+      if (c) { c.innerHTML = on ? ICON.boxOn : ICON.box; if (on) c.classList.add('on'); else c.classList.remove('on'); }
+    }
+    renderBar();
+    paintFocus();
+  }
+  function toggleSel(it) {
+    if (!isVideo(it)) return;
+    if (selected[it.id]) delete selected[it.id]; else selected[it.id] = true;
+    paintSelection();
+  }
+  function selectAll() {
+    if (allSelected()) selected = {};
+    else shownVideos().forEach(function (l) { selected[l.id] = true; });
+    paintSelection();
+    // o botão passou de "Selecionar todos" a "Retirar seleção" (ou ao contrário): fica com o foco
+    for (var j = 0; j < barList.length; j++) if (barList[j].id === 'all' || barList[j].id === 'none') { if (focus.part === 'bar') focus.bar = j; }
+    paintFocus();
+  }
+
   function paintFocus() {
-    var els = document.querySelectorAll('.tile, .del');
+    var els = document.querySelectorAll('.tile, .del, .sel, .out, .tbtn');
     for (var i = 0; i < els.length; i++) els[i].classList.remove('focus');
-    if (!shown.length) return;
-    var el = $((focus.part === 'del' ? 'd' : 't') + focus.index);
+    if (focus.part === 'bar' || !shown.length) {
+      if (!shown.length) focus.part = 'bar';
+      var b = $('b' + (focus.bar || 0));
+      if (b) b.classList.add('focus');
+      $('grid').style.transform = 'translateY(0px)';
+      return;
+    }
+    var el = $(({ del: 'd', sel: 'c', out: 'o' }[focus.part] || 't') + focus.index);
     if (el) el.classList.add('focus');
-    if (focus.part === 'del' && $('t' + focus.index)) $('t' + focus.index).classList.add('focus');
+    if (focus.part !== 'tile' && $('t' + focus.index)) $('t' + focus.index).classList.add('focus');
     // altura de uma linha de cartões (medida) e quantas cabem no ecrã
-    var t0 = $('t0'), rowH = t0 ? t0.offsetHeight + 24 : 330, visibleRows = Math.max(1, Math.floor(820 / rowH));
+    var t0 = $('t0'), rowH = t0 ? t0.offsetHeight + 24 : 330, visibleRows = Math.max(1, Math.floor(730 / rowH));
     var row = Math.floor(focus.index / COLS);
     var top = Math.max(0, row - (visibleRows - 1)) * rowH;
     $('grid').style.transform = 'translateY(' + (-top) + 'px)';
   }
 
+  // botões de baixo de cada cartão: [selecionar] [remover da pasta (só dentro de uma pasta)] [apagar]; pastas: só apagar
+  function actsOf(it) { return !isVideo(it) ? ['del'] : openFolder ? ['sel', 'out', 'del'] : ['sel', 'del']; }
+
+  // vídeo dentro de uma pasta → volta para o início (ecrã inicial)
+  function removeFromFolder(l) {
+    if (!isVideo(l) || !openFolder) return;
+    var f = folderById(openFolder);
+    delete selected[l.id];
+    if (focus.part === 'out') focus.part = 'tile';
+    changeLib(function (L) { delete L.folderOf[l.id]; });
+    toast((f && isLocked(f) ? 'Vídeo' : '«' + l.title + '»') + ' removido da pasta — está no início.');
+  }
   function moveFocus(key) {
-    if (!shown.length) return;
-    var i = focus.index;
-    if (key === KEY.LEFT && i % COLS > 0) { i--; if (shown[i].disk) focus.part = 'tile'; }
-    else if (key === KEY.RIGHT && i % COLS < COLS - 1 && i + 1 < shown.length) { i++; if (shown[i].disk) focus.part = 'tile'; }
-    else if (key === KEY.DOWN) {
-      if (focus.part === 'tile') { focus.part = 'del'; paintFocus(); return; }
-      if (i + COLS < shown.length) { i += COLS; focus.part = 'tile'; }
-      else if (Math.floor(i / COLS) < Math.floor((shown.length - 1) / COLS)) { i = shown.length - 1; focus.part = 'tile'; }
-    } else if (key === KEY.UP) {
-      if (focus.part === 'del') { focus.part = 'tile'; paintFocus(); return; }
-      if (i - COLS >= 0) { i -= COLS; focus.part = 'del'; }
+    if (focus.part === 'bar' || !shown.length) {
+      if (key === KEY.LEFT && focus.bar > 0) focus.bar--;
+      else if (key === KEY.RIGHT && focus.bar < barList.length - 1) focus.bar++;
+      else if (key === KEY.DOWN && shown.length) { focus.part = 'tile'; if (focus.index >= COLS) focus.index = 0; }
+      paintFocus();
+      return;
+    }
+    var i = focus.index, last = shown.length - 1;
+    if (focus.part === 'tile') {
+      if (key === KEY.LEFT && i % COLS > 0) i--;
+      else if (key === KEY.RIGHT && i % COLS < COLS - 1 && i < last) i++;
+      else if (key === KEY.DOWN) focus.part = actsOf(shown[i])[0];
+      else if (key === KEY.UP) {
+        if (i - COLS >= 0) { i -= COLS; focus.part = 'del'; }
+        else { focus.part = 'bar'; focus.bar = Math.min(focus.bar || 0, Math.max(0, barList.length - 1)); }
+      }
+    } else {
+      var acts = actsOf(shown[i]), a = acts.indexOf(focus.part);
+      if (key === KEY.LEFT) {
+        if (a > 0) focus.part = acts[a - 1];
+        else if (i % COLS > 0) { i--; var pa = actsOf(shown[i]); focus.part = pa[pa.length - 1]; }
+      } else if (key === KEY.RIGHT) {
+        if (a < acts.length - 1) focus.part = acts[a + 1];
+        else if (i % COLS < COLS - 1 && i < last) { i++; focus.part = actsOf(shown[i])[0]; }
+      } else if (key === KEY.UP) focus.part = 'tile';
+      else if (key === KEY.DOWN) {
+        if (i + COLS <= last) { i += COLS; focus.part = 'tile'; }
+        else if (Math.floor(i / COLS) < Math.floor(last / COLS)) { i = last; focus.part = 'tile'; }
+      }
     }
     focus.index = i;
     paintFocus();
   }
 
-  // ---------- apagar ----------
-  function askDelete() {
-    var l = shown[focus.index];
-    if (!l) return;
+  // ---------- confirmação (apagar vídeo ou pasta) ----------
+  var confirmFn = null;
+  function askConfirm(head, text, yes, fn) {
     mode = 'confirm';
     confirmChoice = 1; // por segurança, começa em "Cancelar"
-    confirmId = l.id;
-    $('confirmTitle').textContent = l.disk
-      ? l.title + ' — o ficheiro é apagado do disco USB (pasta Movies), com as legendas dele. Não dá para desfazer.'
-      : l.title + (files[l.id] && files[l.id].done ? ' — sai também do USB' : '');
+    confirmFn = fn;
+    $('confirmHead').textContent = head;
+    $('confirmTitle').textContent = text;
+    $('confirmYes').textContent = yes;
     $('confirm').className = 'modal';
     paintConfirm();
+  }
+  function askDelete() {
+    var it = shown[focus.index];
+    if (!it) return;
+    if (it.kind === 'playlist') { askDeletePlaylist(it.playlist); return; }
+    if (!isVideo(it)) { askDeleteFolder(it.folder); return; }
+    var l = it;
+    confirmId = l.id;
+    askConfirm('Apagar este vídeo?', l.disk
+      ? l.title + ' — o ficheiro é apagado do disco USB (pasta Movies), com as legendas dele. Não dá para desfazer.'
+      : l.title + (files[l.id] && files[l.id].done ? ' — sai também do USB' : ''), 'Apagar', function () { deleteVideo(l.id); });
+  }
+  // apagar uma pasta: os vídeos não se apagam, voltam para o início. Com PIN, pede-o primeiro.
+  function askDeleteFolder(f) {
+    var ask = function () {
+      askConfirm('Apagar a pasta?', '«' + f.name + '» — os vídeos não são apagados: voltam para o início.', 'Apagar pasta', function () {
+        removeFolder(f);
+        toast('Pasta apagada: ' + f.name);
+      });
+    };
+    if (isLocked(f)) verifyPin(f, ask); else ask();
   }
   function paintConfirm() {
     $('confirmYes').className = 'btn danger' + (confirmChoice === 0 ? ' focus' : '');
     $('confirmNo').className = 'btn' + (confirmChoice === 1 ? ' focus' : '');
   }
-  function closeConfirm(doDelete) {
+  function closeConfirm(doIt) {
     $('confirm').className = 'modal hidden';
     mode = 'grid';
-    if (!doDelete) return;
-    for (var d = 0; d < disk.length; d++) if (disk[d].id === confirmId) { deleteDiskMovie(disk[d]); return; }
+    var fn = confirmFn;
+    confirmFn = null; confirmId = null;
+    if (doIt && fn) fn();
+  }
+  function deleteVideo(id) {
+    for (var d = 0; d < disk.length; d++) if (disk[d].id === id) { deleteDiskMovie(disk[d]); forget(id); return; }
     var idx = -1;
-    for (var i = 0; i < links.length; i++) if (links[i].id === confirmId) idx = i;
+    for (var i = 0; i < links.length; i++) if (links[i].id === id) idx = i;
     if (idx < 0) return;
     var l = links[idx];
     links.splice(idx, 1);
     store.set('links', links);
     if (downloading && downloading.id === l.id) cancelDownload(); else deleteLocal(l.id);
-    focus.part = 'tile';
+    if (Player.isOpen() && Player.currentId() === l.id) Player.close();
+    if (focus.part === 'sel') focus.part = 'tile';
+    forget(id);
     render();
     request('POST', '/api/links/' + l.id + '/delete', function (ok) {
       if (!ok) { pendingDeletes.push(l.id); store.set('pendingDeletes', pendingDeletes); }
     });
     toast('Apagado: ' + l.title);
+  }
+  // um vídeo apagado sai da pasta e da seleção
+  function forget(id) {
+    delete selected[id];
+    if (lib.folderOf[id]) changeLib(function (L) { delete L.folderOf[id]; });
   }
 
   // filme da pasta Movies: apaga o ficheiro (e as legendas .srt dele) do disco
@@ -730,6 +1245,347 @@
     } catch (e) { toast('Não foi possível apagar do disco (' + e.message + ').'); }
   }
 
+  // ---------- PIN de 4 dígitos ----------
+  // Como nos outros aparelhos: 4 pontos, números do comando (ou o teclado no ecrã), confirma sozinho ao 4.º dígito;
+  // ao definir, pede duas vezes (têm de coincidir); 5 erros seguidos → espera 30 s.
+  var PAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'cancel'];
+  var pin = null; // { digits, check, ok, cancel, focus }
+  function askPin(o, ok, cancel) {
+    closeOverlays();
+    pin = { digits: '', check: o.check || null, ok: ok, cancel: cancel || null, focus: 0 };
+    mode = 'pin';
+    $('pinTitle').textContent = o.title;
+    $('pinSub').textContent = o.sub || '';
+    $('pinErr').textContent = o.err || '';
+    var html = '';
+    for (var i = 0; i < PAD.length; i++)
+      html += '<div class="key' + (PAD[i].length > 1 ? ' fn' : '') + '" id="k' + i + '">' + (PAD[i] === 'del' ? '⌫' : PAD[i] === 'cancel' ? 'Cancelar' : PAD[i]) + '</div>';
+    $('keypad').innerHTML = html;
+    $('pinDlg').className = 'modal';
+    paintPin();
+  }
+  function paintPin() {
+    var dots = $('pinDots').children;
+    for (var i = 0; i < 4; i++) dots[i].className = i < pin.digits.length ? 'on' : '';
+    for (var k = 0; k < PAD.length; k++) $('k' + k).className = 'key' + (PAD[k].length > 1 ? ' fn' : '') + (k === pin.focus ? ' focus' : '');
+  }
+  function pinDigit(d) {
+    if (!pin || pin.digits.length >= 4) return;
+    pin.digits += d;
+    $('pinErr').textContent = '';
+    paintPin();
+    if (pin.digits.length === 4) setTimeout(pinSubmit, 180); // deixa ver o 4.º ponto
+  }
+  function pinSubmit() {
+    if (!pin || pin.digits.length !== 4) return;
+    var err = pin.check ? pin.check(pin.digits) : null;
+    if (err) {
+      pin.digits = '';
+      $('pinErr').textContent = err;
+      var d = $('pinDots'); d.className = 'pin-dots shake'; setTimeout(function () { d.className = 'pin-dots'; }, 450);
+      paintPin();
+      return;
+    }
+    var p = pin, v = pin.digits;
+    closePin();
+    p.ok(v);
+  }
+  function closePin() { $('pinDlg').className = 'modal hidden'; pin = null; mode = 'grid'; }
+  function cancelPin() { var p = pin; closePin(); if (p && p.cancel) p.cancel(); }
+  function pinKey(k) {
+    if (k >= 48 && k <= 57) { pinDigit(String(k - 48)); return; }
+    if (k >= 96 && k <= 105) { pinDigit(String(k - 96)); return; }
+    var f = pin.focus;
+    if (k === KEY.LEFT && f % 3 > 0) f--;
+    else if (k === KEY.RIGHT && f % 3 < 2) f++;
+    else if (k === KEY.UP && f >= 3) f -= 3;
+    else if (k === KEY.DOWN && f + 3 < PAD.length) f += 3;
+    else if (k === KEY.ENTER) { pinPress(PAD[f]); return; }
+    else if (k === KEY.BACK) { cancelPin(); return; }
+    pin.focus = f;
+    paintPin();
+  }
+  function pinPress(v) {
+    if (v === 'cancel') cancelPin();
+    else if (v === 'del') { pin.digits = pin.digits.slice(0, -1); paintPin(); }
+    else pinDigit(v);
+  }
+
+  // pedir o PIN de uma pasta (abrir, mudar o PIN, tirar o PIN, apagar)
+  function verifyPin(f, ok, cancel) {
+    askPin({ title: f.name, sub: 'Introduz o PIN de 4 dígitos da pasta', err: lockMsg(f), check: function (p) {
+      var lk = lockMsg(f);
+      if (lk) return lk;
+      if (pinHash(f.id, p) === f.pin) { delete pinFails[f.id]; store.set('pinFails', pinFails); return null; }
+      var x = pinFails[f.id] || { n: 0 };
+      x.n++;
+      if (x.n >= 5) { x.n = 0; x.until = Date.now() + 30000; }
+      pinFails[f.id] = x;
+      store.set('pinFails', pinFails);
+      return x.until > Date.now() ? 'PIN errado. Demasiadas tentativas: espera 30 s.' : 'PIN errado. ' + (5 - x.n) + (5 - x.n === 1 ? ' tentativa' : ' tentativas') + ' até ter de esperar.';
+    } }, ok, cancel);
+  }
+  function lockMsg(f) {
+    var x = pinFails[f.id];
+    return x && x.until > Date.now() ? 'Demasiadas tentativas. Espera ' + Math.ceil((x.until - Date.now()) / 1000) + ' s.' : '';
+  }
+  // definir um PIN novo: escolher e confirmar (iguais) → hash
+  function setNewPin(f, done, cancel, err) {
+    askPin({ title: 'Escolhe um PIN', sub: '4 dígitos para a pasta «' + f.name + '»', err: err || '' }, function (p1) {
+      askPin({ title: 'Confirma o PIN', sub: 'Introduz outra vez os mesmos 4 dígitos' }, function (p2) {
+        if (p1 !== p2) { setNewPin(f, done, cancel, 'Os PINs não coincidem. Tenta outra vez.'); return; }
+        done(pinHash(f.id, p1));
+      }, cancel);
+    }, cancel);
+  }
+
+  // ---------- lista de opções (genérica) ----------
+  var menu = null; // { items, index }
+  function showMenu(title, sub, items) {
+    closeOverlays();
+    menu = { items: items, index: 0 };
+    mode = 'menu';
+    $('menuTitle').textContent = title;
+    $('menuSub').textContent = sub || '';
+    $('menuSub').className = sub ? '' : 'hidden';
+    var html = '';
+    for (var i = 0; i < items.length; i++) html += '<div class="mitem' + (items[i].danger ? ' danger' : '') + '" id="m' + i + '">' + esc(items[i].text) + '</div>';
+    $('menuList').innerHTML = html;
+    $('menuList').scrollTop = 0;
+    $('menuDlg').className = 'modal';
+    paintMenu();
+  }
+  // item com "stay": muda sem fechar a lista (ex.: ☐/☑ de um vídeo da playlist); "label" dá o texto novo
+  function paintMenu() {
+    for (var i = 0; i < menu.items.length; i++) {
+      var it = menu.items[i], el = $('m' + i);
+      el.className = 'mitem' + (it.danger ? ' danger' : '') + (it.stay ? ' check' : '') + (i === menu.index ? ' focus' : '');
+      if (it.label) el.textContent = it.label();
+    }
+    // listas compridas: o item com o foco fica à vista
+    var box = $('menuList'), f = $('m' + menu.index);
+    if (f) {
+      if (f.offsetTop < box.scrollTop) box.scrollTop = f.offsetTop;
+      else if (f.offsetTop + f.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = f.offsetTop + f.offsetHeight - box.clientHeight;
+    }
+  }
+  function closeMenu(pick) {
+    var it0 = pick && menu ? menu.items[menu.index] : null;
+    if (it0 && it0.stay) { if (it0.fn) it0.fn(); paintMenu(); return; }
+    $('menuDlg').className = 'modal hidden';
+    var m = menu;
+    menu = null; mode = 'grid';
+    var it = pick && m ? m.items[m.index] : null;
+    if (it && it.fn) it.fn();
+  }
+  function menuKey(k) {
+    if (k === KEY.UP && menu.index > 0) menu.index--;
+    else if (k === KEY.DOWN && menu.index < menu.items.length - 1) menu.index++;
+    else if (k === KEY.ENTER) { closeMenu(true); return; }
+    else if (k === KEY.BACK) { closeMenu(false); return; }
+    paintMenu();
+  }
+
+  // ---------- nome de uma pasta (teclado da TV) ----------
+  var nameDlg = null; // { ok, focus: 0 caixa · 1 OK · 2 Cancelar }
+  function askName(title, value, ok, label) {
+    closeOverlays();
+    $('nameLabel').textContent = label || 'Nome da pasta';
+    nameDlg = { ok: ok, focus: 0 };
+    mode = 'name';
+    $('nameTitle').textContent = title;
+    $('nameInput').value = value || '';
+    $('nameDlg').className = 'modal';
+    paintName();
+    setTimeout(function () { try { $('nameInput').focus(); } catch (e) { } }, 50); // abre o teclado da TV
+  }
+  function paintName() {
+    $('nameInput').className = 'name-input' + (nameDlg.focus === 0 ? ' focus' : '');
+    $('nameOk').className = 'btn' + (nameDlg.focus === 1 ? ' focus' : '');
+    $('nameNo').className = 'btn' + (nameDlg.focus === 2 ? ' focus' : '');
+  }
+  function closeName(ok) {
+    var d = nameDlg, v = $('nameInput').value.replace(/\s+/g, ' ').replace(/^ | $/g, '').slice(0, 40);
+    try { $('nameInput').blur(); } catch (e) { }
+    $('nameDlg').className = 'modal hidden';
+    nameDlg = null; mode = 'grid';
+    if (!ok || !d) return;
+    if (!v) { toast('A pasta precisa de um nome.'); return; }
+    d.ok(v);
+  }
+  function nameKey(e) {
+    var k = e.keyCode, typing = document.activeElement === $('nameInput');
+    if (typing) {
+      // a escrever: as teclas vão para a caixa; "Feito" (ou OK/↓) passa para os botões
+      if (k === 65376 || k === KEY.ENTER || k === KEY.DOWN) { $('nameInput').blur(); nameDlg.focus = 1; paintName(); e.preventDefault(); }
+      else if (k === 65385 || k === KEY.BACK) { $('nameInput').blur(); nameDlg.focus = 1; paintName(); e.preventDefault(); }
+      return;
+    }
+    e.preventDefault();
+    if (k === KEY.BACK) { closeName(false); return; }
+    if (nameDlg.focus === 0) {
+      if (k === KEY.ENTER) { $('nameInput').focus(); return; }
+      if (k === KEY.DOWN) nameDlg.focus = 1;
+    } else {
+      if (k === KEY.LEFT || k === KEY.RIGHT) nameDlg.focus = nameDlg.focus === 1 ? 2 : 1;
+      else if (k === KEY.UP) nameDlg.focus = 0;
+      else if (k === KEY.ENTER) { closeName(nameDlg.focus === 1); return; }
+    }
+    paintName();
+  }
+
+  function closeOverlays() {
+    if (mode === 'menu') { $('menuDlg').className = 'modal hidden'; menu = null; }
+    if (mode === 'pin') { $('pinDlg').className = 'modal hidden'; pin = null; }
+    if (mode === 'name') { try { $('nameInput').blur(); } catch (e) { } $('nameDlg').className = 'modal hidden'; nameDlg = null; }
+    if (mode === 'confirm') { $('confirm').className = 'modal hidden'; confirmFn = null; confirmId = null; }
+    if (mode === 'resume') { $('resumeDlg').className = 'modal resume hidden'; resumeLink = null; }
+    if (mode !== 'player') mode = 'grid';
+  }
+
+  // ---------- pastas: criar, opções, mover ----------
+  function newFolder(after) {
+    var n = lib.folders.length + 1;
+    while (lib.folders.some(function (f) { return f.name === 'Pasta ' + n; })) n++;
+    askName('Nova pasta', 'Pasta ' + n, function (name) {
+      var f = { id: newId(), name: name, pin: null };
+      var add = function () {
+        changeLib(function (L) { L.folders.push(f); });
+        toast('Pasta criada: ' + name + (f.pin ? ' (com PIN)' : ''));
+        if (after) after(f.id);
+      };
+      var ask = function () {
+        showMenu('Proteger «' + name + '» com PIN?', 'Com PIN, a pasta só mostra o nome e pede o PIN de 4 dígitos sempre que se entra.', [
+          { text: 'Definir PIN de 4 dígitos', fn: function () { setNewPin(f, function (h) { f.pin = h; add(); }, ask); } },
+          { text: 'Sem PIN', fn: add },
+          { text: 'Cancelar' }]);
+      };
+      ask();
+    });
+  }
+  function folderOptions() {
+    var f = folderById(openFolder);
+    if (!f) return;
+    var o = [{ text: 'Mudar o nome', fn: function () {
+      askName('Mudar o nome', f.name, function (name) { changeLib(function () { f.name = name; }); });
+    } }];
+    if (f.pin) {
+      o.push({ text: 'Alterar o PIN', fn: function () {
+        verifyPin(f, function () { setNewPin(f, function (h) { changeLib(function () { f.pin = h; }); toast('PIN alterado.'); }); });
+      } });
+      o.push({ text: 'Remover o PIN', fn: function () {
+        verifyPin(f, function () { changeLib(function () { f.pin = null; }); toast('A pasta deixou de ter PIN.'); });
+      } });
+    } else o.push({ text: 'Definir PIN de 4 dígitos', fn: function () {
+      setNewPin(f, function (h) { changeLib(function () { f.pin = h; }); toast('PIN definido. Vai ser pedido sempre que se entrar na pasta.'); });
+    } });
+    o.push({ text: 'Apagar a pasta', danger: true, fn: function () { askDeleteFolder(f); } });
+    o.push({ text: 'Cancelar' });
+    showMenu(f.name, isLocked(f) ? 'Pasta protegida com PIN' : 'Pasta sem PIN', o);
+  }
+  function askMove() {
+    var ids = shownVideos().filter(function (l) { return selected[l.id]; }).map(function (l) { return l.id; });
+    if (!ids.length) return;
+    var moveTo = function (fid) {
+      changeLib(function (L) { ids.forEach(function (id) { if (fid) L.folderOf[id] = fid; else delete L.folderOf[id]; }); });
+      selected = {};
+      render();
+      var f = fid && folderById(fid);
+      toast((ids.length === 1 ? '1 vídeo movido' : ids.length + ' vídeos movidos') + ' para ' + (f ? '«' + f.name + '»' : 'o início'));
+    };
+    var o = [];
+    if (openFolder) o.push({ text: 'Início (sem pasta)', fn: function () { moveTo(null); } });
+    lib.folders.slice().sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; }).forEach(function (f) {
+      if (f.id !== openFolder) o.push({ text: f.name + (isLocked(f) ? '  (com PIN)' : ''), fn: function () { moveTo(f.id); } });
+    });
+    o.push({ text: '+ Nova pasta…', fn: function () { newFolder(moveTo); } });
+    o.push({ text: 'Cancelar' });
+    showMenu(ids.length === 1 ? 'Mover 1 vídeo para…' : 'Mover ' + ids.length + ' vídeos para…', '', o);
+  }
+
+  // ---------- playlists (geridas em janelas de diálogo) ----------
+  function selectedIds() { return shownVideos().filter(function (l) { return selected[l.id]; }).map(function (l) { return l.id; }); }
+
+  // "Reproduzir em loop" com vídeos selecionados: cria "Playlist N" com eles e começa a dar
+  function playSelection() {
+    var ids = selectedIds();
+    if (!ids.length) return;
+    var p = { id: newId(), name: nextPlaylistName(), folder: openFolder, ids: ids };
+    changeLib(function (L) { L.playlists.push(p); });
+    selected = {};
+    render();
+    toast('Criada a «' + p.name + '» — muda-lhe o nome nas opções da playlist.');
+    playPlaylist(p);
+  }
+  // botão "Nova playlist": nome → escolher os vídeos (deste sítio)
+  function newPlaylist() {
+    askName('Nova playlist', nextPlaylistName(), function (name) {
+      var p = { id: newId(), name: name, folder: openFolder, ids: selectedIds() };
+      changeLib(function (L) { L.playlists.push(p); });
+      selected = {};
+      render();
+      editPlaylist(p, true);
+    }, 'Nome da playlist');
+  }
+  function addSelectionToPlaylist() {
+    var ids = selectedIds();
+    var o = playlistsHere().sort(byName).map(function (p) {
+      return { text: p.name + '  (' + plVideos(p).length + ')', fn: function () {
+        changeLib(function () { ids.forEach(function (id) { if (p.ids.indexOf(id) < 0) p.ids.push(id); }); });
+        selected = {};
+        render();
+        toast((ids.length === 1 ? '1 vídeo juntado' : ids.length + ' vídeos juntados') + ' a «' + p.name + '»');
+      } };
+    });
+    o.push({ text: '+ Nova playlist com estes', fn: function () {
+      askName('Nova playlist', nextPlaylistName(), function (name) {
+        changeLib(function (L) { L.playlists.push({ id: newId(), name: name, folder: openFolder, ids: ids }); });
+        selected = {};
+        render();
+        toast('Playlist criada: ' + name);
+      }, 'Nome da playlist');
+    } });
+    o.push({ text: 'Cancelar' });
+    showMenu('Juntar ' + (ids.length === 1 ? '1 vídeo' : ids.length + ' vídeos') + ' a…', '', o);
+  }
+  // OK numa playlist: as opções dela
+  function playlistMenu(p) {
+    var v = plVideos(p);
+    showMenu(p.name, (v.length === 1 ? '1 vídeo' : v.length + ' vídeos') + ' · em loop: depois do último volta ao primeiro', [
+      { text: '▶  Reproduzir em loop', fn: function () { playPlaylist(p); } },
+      { text: 'Escolher os vídeos', fn: function () { editPlaylist(p, false); } },
+      { text: 'Mudar o nome', fn: function () {
+        askName('Mudar o nome', p.name, function (name) { changeLib(function () { p.name = name; }); }, 'Nome da playlist');
+      } },
+      { text: 'Apagar a playlist', danger: true, fn: function () { askDeletePlaylist(p); } },
+      { text: 'Cancelar' }]);
+  }
+  // escolher os vídeos: lista de ☐/☑ com os vídeos deste sítio (OK marca/desmarca sem fechar)
+  function editPlaylist(p, isNew) {
+    var vids = allItems().filter(function (l) { return folderIdOf(l.id) === p.folder; });
+    var on = {};
+    p.ids.forEach(function (id) { on[id] = true; });
+    var items = vids.map(function (l) {
+      return { stay: true, text: '', label: function () { return (on[l.id] ? '☑  ' : '☐  ') + l.title; },
+               fn: function () { if (on[l.id]) delete on[l.id]; else on[l.id] = true; } };
+    });
+    items.unshift({ text: '✔  Concluído', fn: function () {
+      // a ordem: a que já tinha, e os novos pela ordem da grelha
+      var ids = p.ids.filter(function (id) { return on[id]; });
+      vids.forEach(function (l) { if (on[l.id] && ids.indexOf(l.id) < 0) ids.push(l.id); });
+      changeLib(function () { p.ids = ids; });
+      toast('«' + p.name + '»: ' + (ids.length === 1 ? '1 vídeo' : ids.length + ' vídeos'));
+    } });
+    items.forEach(function (it) { if (it.label) it.text = it.label(); });
+    showMenu(isNew ? 'Vídeos da «' + p.name + '»' : 'Escolher os vídeos', vids.length ? 'OK marca ou desmarca · Concluído guarda' : 'Ainda não há vídeos aqui.', items);
+  }
+  function askDeletePlaylist(p) {
+    askConfirm('Apagar a playlist?', '«' + p.name + '» — os vídeos não são apagados.', 'Apagar playlist', function () {
+      changeLib(function (L) { L.playlists = L.playlists.filter(function (x) { return x.id !== p.id; }); });
+      toast('Playlist apagada: ' + p.name);
+    });
+  }
+
   // Play pedido no PC: abre esse vídeo, uma só vez por pedido e só se for recente.
   var lastPlaySeq = store.get('lastPlaySeq', 0);
   function handlePlayRequest(p) {
@@ -738,10 +1594,10 @@
     store.set('lastPlaySeq', lastPlaySeq);
     if (p.ageSec > 60) return;
     for (var i = 0; i < shown.length; i++) if (shown[i].id === p.id) { focus.index = i; focus.part = 'tile'; }
-    var l = find(p.id);
+    var l = itemById(p.id); // também filmes da pasta Movies (o separador "Como na TV" do PC pede-os)
     if (!l) return;
-    if (mode === 'confirm') closeConfirm(false);
-    if (mode === 'resume') closeResume(false);
+    closeOverlays();
+    playlist = null;
     if (Player.isOpen()) Player.close();
     render();
     openLink(l);
@@ -773,7 +1629,8 @@
   }
 
   /// <param name="startAt">segundos; omitido = pergunta se já tinha começado</param>
-  function openLink(l, startAt) {
+  /// <param name="loop">{ loop: "2 de 5" } quando faz parte da reprodução em loop</param>
+  function openLink(l, startAt, loop) {
     var f = fileOf(l);
     if (!f || !f.done || !f.uri) { toast(tileState(l).text || 'Este vídeo ainda não está no USB.'); return; }
     // como no TV Player: continua onde ficou (com aviso; o vermelho volta ao início)
@@ -782,15 +1639,27 @@
       startAt = at > 10 && (!dur || at < dur - 60) ? at : 0;
     }
     mode = 'player';
+    if (!loop) playlist = null;
     Player.open({
       link: l, file: f, startAt: startAt, server: online ? server : null, log: pcLog,
+      // loop: título com "Loop 2 de 5" e ■ termina o loop (em vez de voltar ao início do vídeo)
+      titlePrefix: loop ? '⟳ Loop ' + loop.loop + ' · ' : '', stopCloses: !!loop,
       onProgress: function (t, dur) { savePosition(l.id, t, dur, false); },
       onClose: function (t, dur, ended) {
         savePosition(l.id, t, dur, ended);
+        if (!l.durationSec) learnDuration(l.id, dur);
         mode = 'grid';
+        if (loop && playlist) {
+          // acabou: o seguinte (depois do último, o primeiro outra vez); ■ / Voltar: fim do loop
+          if (ended) { var next = playlist.i + 1; render(); setTimeout(function () { if (playlist && mode === 'grid') playAt(next); }, 300); sendLibSoon(false); return; }
+          playlist = null;
+          toast('Reprodução em loop terminada.');
+        }
         render();
+        sendLibSoon(false);
       }
     });
+    sendLibSoon(false);
   }
 
   // Posição de cada vídeo (id → segundos). Perto do fim (ou no fim) volta ao início na próxima vez.
@@ -830,23 +1699,69 @@
       e.preventDefault();
       return;
     }
+    if (mode === 'pin') { pinKey(k); e.preventDefault(); return; }
+    if (mode === 'menu') { menuKey(k); e.preventDefault(); return; }
+    if (mode === 'name') { nameKey(e); return; }
+    var it = shown[focus.index];
     if (k === KEY.LEFT || k === KEY.RIGHT || k === KEY.UP || k === KEY.DOWN) moveFocus(k);
-    else if (k === KEY.ENTER) { if (focus.part === 'del') askDelete(); else if (shown[focus.index]) openLink(shown[focus.index]); }
-    else if (k === KEY.RED) askDelete();
-    else if (k === KEY.BACK) { try { tizen.application.getCurrentApplication().exit(); } catch (x) { } }
+    else if (k === KEY.ENTER) {
+      if (focus.part === 'bar' || !shown.length) { if (barList[focus.bar]) barAction(barList[focus.bar].id); }
+      else if (focus.part === 'del') askDelete();
+      else if (focus.part === 'sel') toggleSel(it);
+      else if (focus.part === 'out') removeFromFolder(it);
+      else if (it && it.kind === 'folder') enterFolder(it.folder);
+      else if (it && it.kind === 'playlist') playlistMenu(it.playlist);
+      else if (it) openLink(it);
+    }
+    else if (k === KEY.YELLOW) { if (focus.part !== 'bar') toggleSel(it); }
+    else if (k === KEY.GREEN) { if (openFolder && focus.part !== 'bar') removeFromFolder(it); }
+    else if (k === KEY.PLAY || k === KEY.PLAYPAUSE) { if (selCount()) barAction('loop'); else if (isVideo(it) && focus.part !== 'bar') openLink(it); }
+    else if (k === KEY.RED) { if (focus.part !== 'bar') askDelete(); }
+    else if (k === KEY.BACK) { if (openFolder) leaveFolder(); else { try { tizen.application.getCurrentApplication().exit(); } catch (x) { } } }
     else return;
     e.preventDefault();
   });
 
   // rato / ponteiro do comando
   document.addEventListener('click', function (e) {
-    if (mode !== 'grid') return;
     var t = e.target;
     while (t && t !== document.body) {
-      if (t.id && /^d\d+$/.test(t.id)) { focus.index = +t.id.slice(1); focus.part = 'del'; paintFocus(); askDelete(); return; }
-      if (t.id && /^t\d+$/.test(t.id)) { focus.index = +t.id.slice(1); focus.part = 'tile'; paintFocus(); openLink(shown[focus.index]); return; }
+      var id = t.id || '';
+      if (mode === 'pin' && /^k\d+$/.test(id)) { pin.focus = +id.slice(1); paintPin(); pinPress(PAD[pin.focus]); return; }
+      if (mode === 'menu' && /^m\d+$/.test(id)) { menu.index = +id.slice(1); closeMenu(true); return; }
+      if (mode === 'name') {
+        if (id === 'nameOk') { closeName(true); return; }
+        if (id === 'nameNo') { closeName(false); return; }
+        if (id === 'nameInput') { nameDlg.focus = 0; paintName(); return; }
+      }
+      if (mode === 'confirm') {
+        if (id === 'confirmYes') { closeConfirm(true); return; }
+        if (id === 'confirmNo') { closeConfirm(false); return; }
+      }
+      if (mode === 'grid') {
+        if (/^b\d+$/.test(id)) { focus.part = 'bar'; focus.bar = +id.slice(1); paintFocus(); barAction(barList[focus.bar].id); return; }
+        if (/^o\d+$/.test(id)) { focus.index = +id.slice(1); removeFromFolder(shown[focus.index]); return; }
+        if (/^c\d+$/.test(id)) { focus.index = +id.slice(1); focus.part = 'sel'; toggleSel(shown[focus.index]); return; }
+        if (/^d\d+$/.test(id)) { focus.index = +id.slice(1); focus.part = 'del'; paintFocus(); askDelete(); return; }
+        if (/^t\d+$/.test(id)) {
+          focus.index = +id.slice(1); focus.part = 'tile'; paintFocus();
+          var it = shown[focus.index];
+          if (it && it.kind === 'folder') enterFolder(it.folder);
+          else if (it && it.kind === 'playlist') playlistMenu(it.playlist);
+          else if (it) openLink(it);
+          return;
+        }
+      }
       t = t.parentNode;
     }
+  });
+
+  // a app vai para segundo plano (Home, outra app): uma pasta com PIN volta a ficar trancada
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden || !openFolder || !isLocked(folderById(openFolder))) return;
+    closeOverlays();
+    openFolder = null; selected = {};
+    render();
   });
 
   var toastTimer = null;
@@ -860,7 +1775,7 @@
   // ---------- arranque ----------
   // uma a uma: se a TV não tiver uma das teclas, as outras ficam registadas na mesma
   ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaFastForward', 'MediaRewind',
-   'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue'].forEach(function (k) {
+   'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].forEach(function (k) {
     try { tizen.tvinputdevice.registerKey(k); } catch (e) { }
   });
   window.addEventListener('appcontrol', function () { readLaunchData(); });
@@ -870,6 +1785,7 @@
   store.set('files', files);
 
   readLaunchData();
+  lib = normLib(store.get(store.get('lastLibKey', 'lib:'), null)); // pastas da última pen, até a pen ser lida
   render();
   setOnline(false);
   readUsb(function () { poll(); });

@@ -12,7 +12,7 @@
       <img src="icon.png" alt="">
       <div>
         <h1>mysamsung</h1>
-        <p>Vídeos no armazenamento USB da TV</p>
+        <p id="subtitle">Vídeos no armazenamento USB da TV</p>
       </div>
     </div>
     <div class="right">
@@ -21,20 +21,17 @@
   </header>
 
   <main id="main">
+    <!-- barra de ações: nova pasta / voltar, opções da pasta, selecionar todos, loop, mover -->
+    <div id="bar" class="bar"></div>
     <div id="grid" class="grid"></div>
     <div id="empty" class="empty hidden">
       <div class="empty-icon">▶</div>
-      <h2>Ainda não há vídeos</h2>
-      <p>Abre o <b>mysamsung Manager</b> no PC, cola o link de um vídeo (.mp4, .mkv…) e carrega em <b>Enviar para a TV</b>.<br>O vídeo fica no armazenamento USB da TV e vê-se sem o PC.<br>Ou liga à TV um disco com os filmes numa pasta <b>Movies</b>.</p>
+      <h2 id="emptyTitle">Ainda não há vídeos</h2>
+      <p id="emptyText"></p>
     </div>
   </main>
 
-  <footer id="hints">
-    <span><b>OK</b> ver</span>
-    <span><b>⬇</b> apagar</span>
-    <span><b class="red">●</b> apagar</span>
-    <span><b>Voltar</b> sair</span>
-  </footer>
+  <footer id="hints"></footer>
 
   <!-- espaço na pen USB (canto inferior direito) -->
   <div id="usbBox" class="usb">
@@ -54,14 +51,47 @@
     </div>
   </div>
 
-  <!-- confirmação para apagar -->
+  <!-- confirmação para apagar (vídeo ou pasta) -->
   <div id="confirm" class="modal hidden">
     <div class="dialog">
-      <h2>Apagar este vídeo?</h2>
+      <h2 id="confirmHead">Apagar este vídeo?</h2>
       <p id="confirmTitle"></p>
       <div class="buttons">
         <div id="confirmYes" class="btn danger">Apagar</div>
         <div id="confirmNo" class="btn">Cancelar</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PIN de 4 dígitos: números do comando ou teclado no ecrã -->
+  <div id="pinDlg" class="modal hidden">
+    <div class="dialog pin">
+      <h2 id="pinTitle"></h2>
+      <p id="pinSub"></p>
+      <div id="pinDots" class="pin-dots"><span></span><span></span><span></span><span></span></div>
+      <div id="pinErr" class="pin-err"></div>
+      <div id="keypad" class="keypad"></div>
+    </div>
+  </div>
+
+  <!-- lista de opções (proteger com PIN, opções da pasta e das playlists, mover para…, escolher vídeos) -->
+  <div id="menuDlg" class="modal hidden">
+    <div class="dialog menu">
+      <h2 id="menuTitle"></h2>
+      <p id="menuSub"></p>
+      <div id="menuList" class="mlist"></div>
+    </div>
+  </div>
+
+  <!-- nome de uma pasta ou playlist (teclado da TV) -->
+  <div id="nameDlg" class="modal hidden">
+    <div class="dialog">
+      <h2 id="nameTitle">Nova pasta</h2>
+      <p id="nameLabel">Nome da pasta</p>
+      <input id="nameInput" class="name-input" type="text" maxlength="40" autocomplete="off">
+      <div class="buttons">
+        <div id="nameOk" class="btn">OK</div>
+        <div id="nameNo" class="btn">Cancelar</div>
       </div>
     </div>
   </div>

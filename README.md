@@ -14,6 +14,20 @@ App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os
   pára sempre aos 2 GB e a app também não consegue escrever ficheiros maiores. O leitor junta as partes num só filme
   (tempo, barra e saltos contam o filme todo; passa sozinho à parte seguinte, com uma pausa de ~1 s).
 - Tiles com imagem, tamanho e estado; espaço da pen no canto inferior direito.
+- **Pastas** (botão *Nova pasta*): com ou sem **PIN de 4 dígitos** (escolher + confirmar; números do comando ou teclado no
+  ecrã; 5 erros → espera 30 s). Uma pasta com PIN só mostra o nome e um cadeado — nada dos vídeos — e pede o PIN
+  **sempre** que se entra (sair, ou a app ir para segundo plano, volta a trancá-la). Dentro da pasta: espaço que ocupa e
+  duração total (a dos filmes do disco é lida do cabeçalho MKV/MP4). Cada vídeo de uma pasta tem *Remover da pasta*
+  (ou verde), que o devolve ao início. Mudar o nome, mudar/tirar o PIN e apagar a pasta em *Opções da pasta*.
+- **Seleção:** ☐ no cartão (ou amarelo), *Selecionar todos* / *Retirar seleção*; com seleção: *Reproduzir em loop*,
+  *Juntar a playlist*, *Mover para pasta*.
+- **Playlists** (quantas se quiser): *Reproduzir em loop* com vídeos selecionados cria "Playlist N" e dá-a em loop;
+  *Nova playlist* escolhe nome e vídeos. Cada playlist só aparece onde foi criada (início ou a sua pasta) e só tem vídeos
+  desse sítio. OK numa playlist abre as opções (reproduzir em loop, escolher os vídeos, mudar o nome, apagar).
+  No leitor: OK pausa, ■ termina o loop.
+- Pastas e playlists ficam **na pen** (`mysamsung/library.json`, vão com a pen; PIN guardado só como hash) e são
+  sincronizadas com o Manager do PC (separador *Como na TV*): a TV manda o estado (`POST /api/library`) e aplica as
+  mudanças pedidas no PC (`ops` no `/api/links`).
 - Leitor (`app/player.js`, AVPlay da Samsung: MP4 e MKV) com o desenho do TV Player do PC: barra de tempo, ⟲10 · ▶ · 10⟳ · ■,
   título e informação ("Termina às…"), menus **Legendas** (Desligadas · encontradas para este filme · dentro do ficheiro ·
   tamanho · atraso), **Áudio** e **Rácio da imagem** (Original, 16:9, 4:3, 21:9, Preencher, Esticar).

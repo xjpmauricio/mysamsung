@@ -454,7 +454,8 @@
   }
 
   /**
-   * opts: { link, file: {path, uri, subs:[{n,path}], parts:[{path,uri,start,dur}]}, startAt, server, log, onProgress(t,dur), onClose(t,dur,ended) }
+   * opts: { link, file: {path, uri, subs:[{n,path}], parts:[{path,uri,start,dur}]}, startAt, server, log, onProgress(t,dur), onClose(t,dur,ended),
+   *         titlePrefix (ex.: "⟳ Loop 2 de 5 · "), stopCloses (■ fecha o leitor — termina o loop) }
    */
   function open(opts) {
     if (P) close(true);
@@ -469,7 +470,7 @@
     $('player').className = 'player';
     $('playerMsg').className = 'player-msg hidden';
     $('spinner').className = 'spinner';
-    $('pTitle').textContent = cleanTitle(l.title);
+    $('pTitle').textContent = (opts.titlePrefix || '') + cleanTitle(l.title);
     $('pSubs').innerHTML = '';
     $('pSubs').className = 'psubs size-' + (prefs.subSize || 'm');
     closeMenu();
@@ -847,6 +848,7 @@
 
   // "Parar" como no TV Player: volta ao início e fica em pausa (Voltar sai do leitor)
   function stop() {
+    if (P && P.opts.stopCloses) { close(); return; }
     if (!P || !eng || !eng.started()) return;
     if (P.opts.onProgress) P.opts.onProgress(0, P.dur);
     if (!eng.paused()) eng.pause();
@@ -1053,6 +1055,15 @@
     close: function () { close(); },
     key: key,
     isOpen: function () { return !!P; },
+    // o que está a dar (para o PC) e controlo a partir do PC: 'pause' | 'resume' | 'stop'
+    state: function () { return P ? { id: P.id, paused: !!(eng && eng.started() && eng.paused()) } : null; },
+    control: function (a) {
+      if (!P) return;
+      if (a === 'stop') { close(); return; }
+      if (!eng || !eng.started()) return;
+      if ((a === 'pause' && !eng.paused()) || (a === 'resume' && eng.paused())) togglePlay();
+      showControls();
+    },
     currentId: function () { return P && P.id; },
     _parseSrt: parseSrt
   };

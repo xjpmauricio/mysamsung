@@ -18,7 +18,7 @@ header { height: 150px; padding: 48px 96px 0; display: flex; justify-content: sp
 .status.off .dot { background: #F59E0B; }
 
 main { position: absolute; top: 170px; left: 0; right: 0; bottom: 90px; overflow: hidden; }
-.grid { position: absolute; left: 96px; right: 96px; top: 20px; display: flex; flex-wrap: wrap; transition: transform 0.25s ease; }
+.grid { position: absolute; left: 96px; right: 96px; top: 104px; display: flex; flex-wrap: wrap; transition: transform 0.25s ease; }
 
 .tile {
   width: 272px; margin: 0 19px 24px 0; border-radius: 18px; background: #131722; border: 2px solid #232A3B;
@@ -57,11 +57,14 @@ footer { position: absolute; left: 96px; bottom: 30px; font-size: 21px; color: #
 footer span { margin-right: 44px; }
 footer b { color: #E9ECF3; margin-right: 6px; }
 footer b.red { color: #EF4444; }
+footer b.yellow { color: #FACC15; }
+footer b.green { color: #22C55E; }
 
 .modal { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(5,6,10,0.78); z-index: 10; }
 .dialog { position: absolute; left: 560px; top: 330px; width: 800px; padding: 50px 56px; border-radius: 30px; background: #131722; border: 1px solid #232A3B; text-align: center; }
 .dialog h2 { margin: 0; font-size: 38px; }
 .dialog p { margin: 16px 0 36px; font-size: 25px; color: #8A93A6; max-height: 70px; overflow: hidden; }
+.dialog.menu { top: 140px; }
 .buttons { display: flex; justify-content: center; }
 .btn { min-width: 220px; margin: 0 14px; padding: 18px 30px; border-radius: 18px; background: #1B2030; border: 2px solid #232A3B; font-size: 26px; font-weight: 600; }
 .btn.focus { border-color: #7C5CFF; background: #242A3D; transform: scale(1.06); }
@@ -197,3 +200,79 @@ body.in-player header, body.in-player main, body.in-player footer, body.in-playe
 .ptext { min-width: 0; flex: 1; }
 .ptitle { font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pdetail { margin-top: 4px; font-size: 17px; line-height: 24px; color: #8A93A6; }
+
+/* ================= pastas, PIN, seleção e loop ================= */
+/* barra de ações por cima da grelha */
+.bar { position: absolute; left: 96px; right: 96px; top: 14px; height: 66px; display: flex; align-items: center; z-index: 3; }
+.tbtn { display: flex; align-items: center; height: 60px; padding: 0 26px 0 20px; margin-right: 16px; border-radius: 30px;
+  background: #1B2030; border: 2px solid #232A3B; font-size: 22px; font-weight: 600; color: #E9ECF3; white-space: nowrap;
+  transition: transform 0.15s ease, border-color 0.15s ease; }
+.tbtn svg { width: 26px; height: 26px; margin-right: 12px; color: #B0B7C6; }
+.tbtn.primary { background: linear-gradient(135deg, #7C5CFF, #00C2FF); border-color: transparent; }
+.tbtn.primary svg { color: #fff; }
+.tbtn.focus { border-color: #fff; transform: scale(1.06); box-shadow: 0 8px 26px rgba(124, 92, 255, 0.45); }
+.crumb { display: flex; align-items: center; margin-left: auto; padding-left: 20px; min-width: 0; }
+.crumb svg { width: 30px; height: 30px; color: #00C2FF; margin-right: 12px; flex-shrink: 0; }
+.crumb .cname { font-size: 26px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 520px; }
+.crumb .cinfo { margin-left: 18px; font-size: 21px; color: #9AA3B8; white-space: nowrap; }
+
+/* cartão de pasta: ícone grande; com PIN só o nome e um cadeado */
+.tile.folder .thumb { background: linear-gradient(135deg, #252046, #10283D); }
+.ficon { position: absolute; left: 0; right: 0; top: 34px; text-align: center; color: #7C9CFF; }
+.ficon svg { width: 84px; height: 84px; }
+.tile.folder.locked .ficon { color: #6B7390; }
+.flock { position: absolute; z-index: 2; left: 50%; top: 66px; width: 44px; height: 44px; margin-left: -22px; border-radius: 50%;
+  background: #0B0D12; border: 2px solid #FACC15; color: #FACC15; }
+.flock svg { width: 24px; height: 24px; margin: 8px; display: block; }
+.tile.folder.focus .ficon { color: #00C2FF; }
+
+/* seleção: botão ☐ ao lado do lixo, visto no canto da imagem, contorno */
+.acts { display: flex; align-items: center; }
+.sel { width: 40px; height: 40px; margin-right: 10px; border-radius: 12px; background: #1B2030; border: 2px solid #232A3B; color: #8A93A6;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.sel svg { display: block; width: 22px; height: 22px; }
+.sel.on { color: #00C2FF; border-color: rgba(0,194,255,0.5); }
+.sel.focus { background: rgba(0,194,255,0.16); border-color: #00C2FF; color: #00C2FF; transform: scale(1.1); }
+.chk { position: absolute; z-index: 3; right: 10px; top: 10px; width: 36px; height: 36px; border-radius: 50%;
+  background: linear-gradient(135deg, #7C5CFF, #00C2FF); color: #fff; display: none; box-shadow: 0 0 12px rgba(0,0,0,0.5); }
+.chk svg { width: 22px; height: 22px; margin: 7px; display: block; }
+.tile.selected .chk { display: block; }
+.tile.selected { border-color: #00C2FF; }
+.tile.selected.focus { border-color: #7C5CFF; }
+
+/* PIN: 4 pontos e teclado numérico */
+.dialog.pin { top: 120px; width: 640px; left: 640px; }
+.dialog.pin p { margin: 12px 0 26px; }
+.pin-dots { display: flex; justify-content: center; margin-bottom: 14px; }
+.pin-dots span { width: 30px; height: 30px; margin: 0 16px; border-radius: 50%; border: 3px solid #5D6578; }
+.pin-dots span.on { background: linear-gradient(135deg, #7C5CFF, #00C2FF); border-color: transparent; }
+.pin-dots.shake { animation: shake 0.4s; }
+@keyframes shake { 20%, 60% { transform: translateX(-14px); } 40%, 80% { transform: translateX(14px); } }
+.pin-err { height: 34px; font-size: 22px; color: #FF8A8A; }
+.keypad { display: flex; flex-wrap: wrap; width: 420px; margin: 10px auto 0; }
+.key { width: 124px; height: 84px; margin: 8px; border-radius: 18px; background: #1B2030; border: 2px solid #232A3B;
+  font-size: 36px; font-weight: 600; line-height: 80px; text-align: center; }
+.key.fn { font-size: 22px; color: #B0B7C6; }
+.key.focus { border-color: #7C5CFF; background: #242A3D; transform: scale(1.06); color: #fff; }
+
+/* lista de opções */
+.dialog.menu p { margin: 12px 0 10px; }
+.mlist { margin-top: 26px; text-align: left; max-height: 520px; overflow: hidden; position: relative; }
+.mitem { padding: 18px 28px; margin-bottom: 8px; border-radius: 16px; background: #1B2030; border: 2px solid #232A3B; font-size: 26px; font-weight: 600; }
+.mitem.focus { border-color: #7C5CFF; background: #242A3D; }
+.mitem.danger { color: #FF8A8A; }
+.mitem.danger.focus { border-color: #EF4444; background: rgba(239,68,68,0.16); }
+
+/* nome da pasta */
+.name-input { display: block; width: 100%; margin: 0 0 34px; padding: 16px 22px; border-radius: 16px; background: #0B0D12;
+  border: 2px solid #232A3B; color: #E9ECF3; font-size: 30px; font-family: inherit; outline: none; }
+.name-input.focus, .name-input:focus { border-color: #7C5CFF; }
+/* remover da pasta (só dentro de uma pasta) */
+.out { width: 40px; height: 40px; margin-right: 10px; border-radius: 12px; background: #1B2030; border: 2px solid #232A3B; color: #8A93A6;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.out svg { display: block; width: 22px; height: 22px; }
+.out.focus { background: rgba(250,204,21,0.14); border-color: #FACC15; color: #FACC15; transform: scale(1.1); }
+/* playlist: cartão com ícone de lista */
+.tile.playlist .thumb { background: linear-gradient(135deg, #12304A, #2A1E4F); }
+.tile.playlist .ficon { color: #00C2FF; }
+.mitem.check { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
