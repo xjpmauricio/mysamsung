@@ -15,7 +15,8 @@ App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os
   (tempo, barra e saltos contam o filme todo; passa sozinho à parte seguinte, com uma pausa de ~1 s).
 - Tiles com imagem, tamanho e estado; espaço da pen no canto inferior direito.
 - **Pastas** (botão *Nova pasta*): com ou sem **PIN de 4 dígitos** (escolher + confirmar; números do comando ou teclado no
-  ecrã; 5 erros → espera 30 s). Uma pasta com PIN só mostra o nome e um cadeado — nada dos vídeos — e pede o PIN
+  ecrã; 5 erros → espera 30 s). Uma pasta com PIN parece uma pasta normal (sem cadeado nem aviso, e sem contagem de
+  vídeos) e pede o PIN
   **sempre** que se entra (sair, ou a app ir para segundo plano, volta a trancá-la). Dentro da pasta: espaço que ocupa e
   duração total (a dos filmes do disco é lida do cabeçalho MKV/MP4). Cada vídeo de uma pasta tem *Remover da pasta*
   (ou verde), que o devolve ao início. Mudar o nome, mudar/tirar o PIN e apagar a pasta em *Opções da pasta*.
@@ -25,6 +26,10 @@ App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os
   *Nova playlist* escolhe nome e vídeos. Cada playlist só aparece onde foi criada (início ou a sua pasta) e só tem vídeos
   desse sítio. OK numa playlist abre as opções (reproduzir em loop, escolher os vídeos, mudar o nome, apagar).
   No leitor: OK pausa, ■ termina o loop.
+- **Imagens dos filmes da pasta Movies:** esta TV não consegue copiar um frame de vídeo, por isso é o Manager do PC
+  que as faz: pede à TV só uns bocados do ficheiro (cabeçalho + ~24 MB a meio no MKV; o índice e um keyframe no MP4),
+  tira um keyframe a ~12% do filme com o ffmpeg, e a TV guarda a imagem na pen (`mysamsung/<id>.jpg`) — depois vê-se
+  sem o PC. Só acontece com o Manager aberto; um filme que esteja a dar é deixado para mais tarde.
 - Pastas e playlists ficam **na pen** (`mysamsung/library.json`, vão com a pen; PIN guardado só como hash) e são
   sincronizadas com o Manager do PC (separador *Como na TV*): a TV manda o estado (`POST /api/library`) e aplica as
   mudanças pedidas no PC (`ops` no `/api/links`).

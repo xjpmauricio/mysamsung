@@ -78,6 +78,8 @@
           sendLib(!data.lib || data.lib.rev !== lib.rev || data.lib.drive !== (usb ? usb.label : null));
           pumpDownloads();
           pumpThumbs();
+          pumpDiskReads(data.reads);
+          pumpDiskThumbs(data.diskThumbs);
         }
       }
       setTimeout(poll, POLL_MS);
@@ -450,7 +452,8 @@
     var items = allItems().map(function (l) {
       var st = tileState(l), f = fileOf(l);
       return { id: l.id, title: l.title, disk: !!l.disk, source: l.source || '', size: (f && f.size) || l.sizeBytes || 0,
-               state: st.text, ok: st.playable, cls: st.cls, thumb: !!l.thumbnail, dur: Math.round(durOf(l)) };
+               state: st.text, ok: st.playable, cls: st.cls, thumb: !!l.thumbnail, dur: Math.round(durOf(l)),
+               ext: l.disk ? ((l.path || '').match(/\.([^.\/]+)$/) || ['', ''])[1].toLowerCase() : undefined };
     });
     var ps = Player.state();
     return { rev: lib.rev, opSeq: opSeq, drive: usb ? usb.label : null, folders: lib.folders, folderOf: lib.folderOf, playlists: lib.playlists, items: items,
@@ -617,26 +620,36 @@
   }
 
   // ---------- reprodução em loop dos vídeos selecionados ----------
-  var playlist = null; // { ids, i, name }
-  function playPlaylist(p) {
+  var playlist = null; // { ids, i, name, pid }
+  // onde cada playlist ficou (id da playlist → vídeo que estava a dar); a posição dentro do vídeo é a de "positions"
+  var plAt = store.get('plAt', {});
+  function playPlaylist(p, fromStart) {
     var ids = plVideos(p).map(function (l) { return l.id; });
     if (!ids.length) { toast('A playlist «' + p.name + '» está vazia.'); return; }
-    startLoop(ids, p.name);
+    startLoop(ids, p.name, p.id, fromStart);
   }
-  function startLoop(ids, name) {
+  function startLoop(ids, name, pid, fromStart) {
     ids = ids.filter(function (id) { var l = itemById(id); return l && tileState(l).playable; });
     if (!ids.length) { toast('Nenhum dos vídeos escolhidos está pronto a ver.'); return; }
     playlist = null;
     if (Player.isOpen()) Player.close();
-    playlist = { ids: ids, i: 0, name: name || '' };
-    playAt(0);
+    playlist = { ids: ids, i: 0, name: name || '', pid: pid || null };
+    // continua onde ficou: o mesmo vídeo, no mesmo ponto
+    var at = pid && !fromStart ? ids.indexOf(plAt[pid]) : -1;
+    if (at >= 0) playAt(at, positions[ids[at]] || 0);
+    else playAt(0, 0);
   }
-  function playAt(i) {
+  function playAt(i, startAt) {
     if (!playlist) return;
     var n = playlist.ids.length;
     for (var t = 0; t < n; t++) {
       var k = (i + t) % n, l = itemById(playlist.ids[k]);
-      if (l && tileState(l).playable) { playlist.i = k; openLink(l, 0, { loop: (playlist.name ? playlist.name + ' · ' : '') + (k + 1) + ' de ' + n }); return; }
+      if (l && tileState(l).playable) {
+        playlist.i = k;
+        if (playlist.pid) { plAt[playlist.pid] = l.id; store.set('plAt', plAt); }
+        openLink(l, t === 0 ? startAt || 0 : 0, { loop: (playlist.name ? playlist.name + ' · ' : '') + (k + 1) + ' de ' + n });
+        return;
+      }
     }
     playlist = null;
     toast('Os vídeos do loop já não estão disponíveis.');
@@ -787,7 +800,7 @@
 
   // ---------- imagens dos tiles (guardadas na pen ao lado do vídeo) ----------
   function thumbSrc(l) {
-    if (l.disk) return null;
+    if (l.disk) return diskThumbs[l.id] ? diskThumbs[l.id].uri : null;
     var f = files[l.id];
     if (f && f.thumbUri) return f.thumbUri;
     if (l.thumbnail && server && online) return server + '/thumbs/' + l.id + '.jpg';
@@ -827,6 +840,82 @@
           oncanceled: function () { thumbBusy = false; }
         });
       } catch (e) { thumbBusy = false; pcLog('imagem ' + l.id + ': ' + e.message); }
+    }, function () { thumbBusy = false; });
+  }
+
+  // ---------- imagens dos filmes da pasta Movies ----------
+  // Esta TV não consegue copiar um frame de vídeo (fica preto), por isso quem faz a imagem é o PC (DiskThumbs no Manager):
+  // o PC pede bocados do ficheiro ("reads" no /api/links), a TV lê-os do disco e manda-os em base64 (POST /api/diskbytes);
+  // quando a imagem está pronta ("diskThumbs": {id: versão}), a TV guarda-a na pen e mostra-a mesmo sem o PC.
+  var diskThumbs = store.get('diskThumbs', {});   // id → { uri, v }
+  var readsBusy = false;
+  var PIECE = 2 * 1024 * 1024;
+  function pumpDiskReads(reads) {
+    if (readsBusy || !reads || !reads.length) return;
+    var l = itemById(reads[0].id);
+    if (!l || !l.disk) return;
+    // os pedidos deste filme, partidos em bocados de 2 MB
+    var parts = [];
+    reads.forEach(function (r) {
+      if (r.id !== l.id) return;
+      for (var o = r.off; o < r.off + r.len; o += PIECE) parts.push({ off: o, len: Math.min(PIECE, r.off + r.len - o) });
+    });
+    readsBusy = true;
+    var finish = function (msg) {
+      readsBusy = false;
+      if (!msg) return;
+      pcLog('imagem ' + l.id + ': ' + msg);
+      // não deu para ler (p.ex. o filme está a dar): o PC passa ao seguinte e volta a este mais tarde
+      request('POST', '/api/diskbytes?id=' + encodeURIComponent(l.id) + '&off=-1', function () { });
+    };
+    try {
+      tizen.filesystem.resolve(l.path, function (f) {
+        f.openStream('r', function (fs) {
+          var i = 0;
+          var next = function () {
+            if (i >= parts.length) { try { fs.close(); } catch (e) { } finish(); return; }
+            var p = parts[i++], b64;
+            try { fs.position = p.off; b64 = fs.readBase64(p.len); }
+            catch (e) { try { fs.close(); } catch (e2) { } finish('ler: ' + e.message); return; }
+            var x = new XMLHttpRequest();
+            x.open('POST', server + '/api/diskbytes?id=' + encodeURIComponent(l.id) + '&off=' + p.off, true);
+            x.timeout = 30000;
+            x.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
+            x.onload = next;
+            x.onerror = x.ontimeout = function () { try { fs.close(); } catch (e) { } finish('enviar falhou'); };
+            x.send(b64);
+          };
+          next();
+        }, function (e) { finish('abrir: ' + (e && e.message)); }, 'UTF-8'); // sem a codificação esta TV não lê ("Could not read")
+      }, function (e) { finish('ficheiro: ' + (e && e.message)); }, 'r');
+    } catch (e) { finish(e.message); }
+  }
+  function pumpDiskThumbs(ready) {
+    if (thumbBusy || !ready || !usb) return;
+    for (var id in ready) {
+      if (!ready.hasOwnProperty(id)) continue;
+      var l = itemById(id);
+      if (!l || !l.disk || (diskThumbs[id] && diskThumbs[id].v === ready[id])) continue;
+      saveDiskThumb(id, ready[id]);
+      return;
+    }
+  }
+  function saveDiskThumb(id, v) {
+    thumbBusy = true;
+    withFolder(function (dir) {
+      try { dir.deleteFile(dir.fullPath + '/' + id + '.jpg', function () { }, function () { }); } catch (e) { }
+      try {
+        tizen.download.start(new tizen.DownloadRequest(server + '/diskthumbs/' + id + '.jpg', dir.fullPath, id + '.jpg'), {
+          oncompleted: function (did, fullPath) {
+            thumbBusy = false;
+            diskThumbs[id] = { uri: 'file://' + fullPath + '?v=' + v, v: v };
+            store.set('diskThumbs', diskThumbs);
+            render();
+          },
+          onfailed: function (did, err) { thumbBusy = false; pcLog('imagem ' + id + ': ' + ((err && err.message) || 'falhou')); },
+          oncanceled: function () { thumbBusy = false; }
+        });
+      } catch (e) { thumbBusy = false; pcLog('imagem ' + id + ': ' + e.message); }
     }, function () { thumbBusy = false; });
   }
 
@@ -969,11 +1058,11 @@
   function folderTile(f, i) {
     var locked = isLocked(f), n = 0;
     if (!locked) for (var k in lib.folderOf) if (lib.folderOf.hasOwnProperty(k) && lib.folderOf[k] === f.id && itemById(k)) n++;
-    // pasta com PIN: só o nome — nada sobre os vídeos que tem
-    return '<div class="tile folder' + (locked ? ' locked' : '') + '" id="t' + i + '">' +
-             '<div class="thumb"><div class="ficon">' + ICON.folder + '</div>' + (locked ? '<div class="flock">' + ICON.lock + '</div>' : '') + '</div>' +
+    // pasta com PIN: igual às outras (sem cadeado nem aviso), mas sem nada sobre os vídeos que tem
+    return '<div class="tile folder" id="t' + i + '">' +
+             '<div class="thumb"><div class="ficon">' + ICON.folder + '</div></div>' +
              '<div class="info"><div class="title">' + esc(f.name) + '</div>' +
-               '<div class="source">' + (locked ? 'Pasta protegida com PIN' : 'Pasta') + '</div>' +
+               '<div class="source">Pasta</div>' +
                '<div class="state">' + (locked ? '&nbsp;' : n + (n === 1 ? ' vídeo' : ' vídeos')) + '</div>' +
                '<div class="actions"><span class="hint">OK abrir</span>' +
                '<span class="acts"><span class="del" id="d' + i + '" title="Apagar pasta">' + TRASH_SVG + '</span></span></div>' +
@@ -995,7 +1084,7 @@
   function videoTile(l, i) {
     var st = tileState(l), on = !!selected[l.id];
     return '<div class="tile' + (st.playable ? '' : ' pending') + (on ? ' selected' : '') + '" id="t' + i + '">' +
-             '<div class="thumb">' + (l.thumbnail ? '<img class="thumb-img" id="i' + i + '" alt="">' : '<div class="ph">▶</div>') +
+             '<div class="thumb">' + (l.thumbnail || (l.disk && diskThumbs[l.id]) ? '<img class="thumb-img" id="i' + i + '" alt="">' : '<div class="ph">▶</div>') +
                '<div class="badge">' + sizeOf(l) + '</div><div class="play">▶</div><div class="chk">' + ICON.check + '</div></div>' +
              '<div class="info"><div class="title">' + esc(l.title) + '</div>' +
                '<div class="source">' + esc(l.source) + '</div>' +
@@ -1024,7 +1113,7 @@
       if (pb) pb.style.width = Math.round((tileState(items[k]).progress || 0) * 100) + '%';
       // imagem do tile: a cópia na pen (funciona sem o PC); senão, a do PC por http. (Esta TV bloqueia imagens "data:".)
       var im = $('i' + k), src = thumbSrc(items[k]);
-      if (im && src) im.src = src;
+      if (im && src) { im.onerror = function () { this.style.display = 'none'; }; im.src = src; }
       else if (im) im.style.display = 'none';
     }
     var f = openFolder && folderById(openFolder);
@@ -1127,7 +1216,8 @@
       else if (key === KEY.RIGHT && i % COLS < COLS - 1 && i < last) i++;
       else if (key === KEY.DOWN) focus.part = actsOf(shown[i])[0];
       else if (key === KEY.UP) {
-        if (i - COLS >= 0) { i -= COLS; focus.part = 'del'; }
+        // sobe para o cartão de cima (não para o 🗑 dele: OK numa playlist/pasta pedia logo para apagar)
+        if (i - COLS >= 0) { i -= COLS; focus.part = 'tile'; }
         else { focus.part = 'bar'; focus.bar = Math.min(focus.bar || 0, Math.max(0, barList.length - 1)); }
       }
     } else {
@@ -1551,15 +1641,20 @@
   }
   // OK numa playlist: as opções dela
   function playlistMenu(p) {
-    var v = plVideos(p);
-    showMenu(p.name, (v.length === 1 ? '1 vídeo' : v.length + ' vídeos') + ' · em loop: depois do último volta ao primeiro', [
-      { text: '▶  Reproduzir em loop', fn: function () { playPlaylist(p); } },
+    var v = plVideos(p), ids = v.map(function (l) { return l.id; }), at = ids.indexOf(plAt[p.id]);
+    var o = [];
+    if (at >= 0 && (at > 0 || positions[ids[at]])) {
+      // ficou a meio: continuar (vídeo n, no ponto onde estava) ou recomeçar
+      o.push({ text: '▶  Continuar — vídeo ' + (at + 1) + ' de ' + ids.length + (positions[ids[at]] ? ', aos ' + fmt(positions[ids[at]]) : ''), fn: function () { playPlaylist(p); } });
+      o.push({ text: '⟲  Recomeçar do início', fn: function () { playPlaylist(p, true); } });
+    } else o.push({ text: '▶  Reproduzir em loop', fn: function () { playPlaylist(p); } });
+    showMenu(p.name, (v.length === 1 ? '1 vídeo' : v.length + ' vídeos') + ' · em loop: depois do último volta ao primeiro', o.concat([
       { text: 'Escolher os vídeos', fn: function () { editPlaylist(p, false); } },
       { text: 'Mudar o nome', fn: function () {
         askName('Mudar o nome', p.name, function (name) { changeLib(function () { p.name = name; }); }, 'Nome da playlist');
       } },
       { text: 'Apagar a playlist', danger: true, fn: function () { askDeletePlaylist(p); } },
-      { text: 'Cancelar' }]);
+      { text: 'Cancelar' }]));
   }
   // escolher os vídeos: lista de ☐/☑ com os vídeos deste sítio (OK marca/desmarca sem fechar)
   function editPlaylist(p, isNew) {
@@ -1652,7 +1747,7 @@
         mode = 'grid';
         if (loop && playlist) {
           // acabou: o seguinte (depois do último, o primeiro outra vez); ■ / Voltar: fim do loop
-          if (ended) { var next = playlist.i + 1; render(); setTimeout(function () { if (playlist && mode === 'grid') playAt(next); }, 300); sendLibSoon(false); return; }
+          if (ended) { var next = playlist.i + 1; render(); setTimeout(function () { if (playlist && mode === 'grid') playAt(next, 0); }, 300); sendLibSoon(false); return; }
           playlist = null;
           toast('Reprodução em loop terminada.');
         }

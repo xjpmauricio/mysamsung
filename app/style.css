@@ -216,14 +216,10 @@ body.in-player header, body.in-player main, body.in-player footer, body.in-playe
 .crumb .cname { font-size: 26px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 520px; }
 .crumb .cinfo { margin-left: 18px; font-size: 21px; color: #9AA3B8; white-space: nowrap; }
 
-/* cartão de pasta: ícone grande; com PIN só o nome e um cadeado */
+/* cartão de pasta: ícone grande (com PIN fica igual, só sem a contagem de vídeos) */
 .tile.folder .thumb { background: linear-gradient(135deg, #252046, #10283D); }
 .ficon { position: absolute; left: 0; right: 0; top: 34px; text-align: center; color: #7C9CFF; }
 .ficon svg { width: 84px; height: 84px; }
-.tile.folder.locked .ficon { color: #6B7390; }
-.flock { position: absolute; z-index: 2; left: 50%; top: 66px; width: 44px; height: 44px; margin-left: -22px; border-radius: 50%;
-  background: #0B0D12; border: 2px solid #FACC15; color: #FACC15; }
-.flock svg { width: 24px; height: 24px; margin: 8px; display: block; }
 .tile.folder.focus .ficon { color: #00C2FF; }
 
 /* seleção: botão ☐ ao lado do lixo, visto no canto da imagem, contorno */
