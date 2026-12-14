@@ -1747,7 +1747,8 @@
         mode = 'grid';
         if (loop && playlist) {
           // acabou: o seguinte (depois do último, o primeiro outra vez); ■ / Voltar: fim do loop
-          if (ended) { var next = playlist.i + 1; render(); setTimeout(function () { if (playlist && mode === 'grid') playAt(next, 0); }, 300); sendLibSoon(false); return; }
+          // abre logo o seguinte, no mesmo instante: o leitor nunca chega a sair do ecrã (sem mostrar a grelha entre vídeos)
+          if (ended) { playAt(playlist.i + 1, 0); sendLibSoon(false); return; }
           playlist = null;
           toast('Reprodução em loop terminada.');
         }
