@@ -294,6 +294,7 @@
         migrateDiskIds(); // antes de desenhar: as imagens já estão nos ids novos
         if (mode !== 'player') render();
       } else migrateDiskIds();
+      pumpEmbedded();
       if (diskAgain) { diskAgain = false; scanDisks(); }
     }
     function step(fn) { pending++; try { fn(); } catch (e) { pcLog('Movies: ' + e.message); finish(); } }
@@ -548,7 +549,10 @@
       var st = tileState(l), f = fileOf(l);
       return { id: l.id, title: l.title, disk: !!l.disk, source: l.source || '', size: (f && f.size) || l.sizeBytes || 0,
                state: st.text, ok: st.playable, cls: st.cls, thumb: !!l.thumbnail, dur: Math.round(durOf(l)),
-               ext: l.disk ? ((l.path || '').match(/\.([^.\/]+)$/) || ['', ''])[1].toLowerCase() : undefined };
+               ext: l.disk ? ((l.path || '').match(/\.([^.\/]+)$/) || ['', ''])[1].toLowerCase() : undefined,
+               file: l.disk ? (l.path || '').slice((l.path || '').lastIndexOf('/') + 1) : undefined,
+               subLangs: subLangs(l), embSubs: l.disk ? embOf(l) : undefined,
+               subs: l.disk ? (l.subs || []).map(function (s) { return String(s.path || '').slice(String(s.path || '').lastIndexOf('/') + 1); }) : undefined };
     });
     var ps = Player.state();
     return { rev: lib.rev, opSeq: opSeq, drive: usb ? usb.label : null, diskIdMap: diskIdMap, folders: lib.folders, folderOf: lib.folderOf, playlists: lib.playlists, items: items,
@@ -624,6 +628,9 @@
       case 'delete':
         if (o.vid && itemById(o.vid)) deleteVideo(o.vid);
         break;
+      case 'subs':
+        receiveSubs(o);
+        break;
       case 'loop':
         if (fresh) { closeOverlays(); startLoop(o.ids || []); }
         break;
@@ -631,6 +638,59 @@
         if (fresh) Player.control(o.type);
         break;
     }
+  }
+
+  // ---------- legendas enviadas do PC para um filme do disco ----------
+  // O PC manda a op "subs" (vid = filme, id = token, name = língua). A TV vai buscar o .srt (UTF-8) a /subs/{token}.srt
+  // e grava-o ao lado do filme com o nome dele: "Filme.pt.srt" (ou "Filme.srt" sem língua). Se esse nome já existir,
+  // só o substitui quando o PC o pede (o.replace: o utilizador foi avisado); senão este fica "Filme.pt.2.srt".
+  // Diz ao PC como correu em /api/subsprogress.
+  function receiveSubs(o) {
+    var tok = String(o.id || ''), lang = o.name ? String(o.name).toLowerCase().replace(/[^a-z-]/g, '') : '';
+    function report(q) { request('GET', '/api/subsprogress?t=' + encodeURIComponent(tok) + '&' + q, function () { }); }
+    function fail(m) { pcLog('legendas ' + tok + ': ' + m); report('error=' + encodeURIComponent(m)); }
+    if (!/^[A-Za-z0-9]{1,32}$/.test(tok)) return;
+    var l = null;
+    for (var i = 0; i < disk.length; i++) if (disk[i].id === o.vid) l = disk[i];
+    if (!l || !l.path) { fail(usb ? 'o filme não está no disco ligado à TV' : 'não há nenhum disco ligado à TV'); return; }
+    var x = new XMLHttpRequest();
+    x.open('GET', server + '/subs/' + tok + '.srt', true);
+    x.timeout = 60000;
+    x.overrideMimeType && x.overrideMimeType('text/plain; charset=utf-8');
+    x.onload = function () {
+      if (x.status !== 200) { fail('o PC não tem o ficheiro (' + x.status + ')'); return; }
+      saveSubs(l, lang, !!o.replace, x.responseText, function (name) {
+        report('done=1&name=' + encodeURIComponent(name));
+        toast('Legendas recebidas do PC: ' + l.title);
+        scanDisks(); // para aparecerem logo em Legendas
+      }, fail);
+    };
+    x.onerror = function () { fail('o PC não respondeu'); };
+    x.ontimeout = function () { fail('demorou demasiado a receber'); };
+    try { x.send(); } catch (e) { fail(e.message); }
+  }
+  function saveSubs(l, lang, replace, text, ok, fail) {
+    var dirPath = l.path.slice(0, l.path.lastIndexOf('/')), file = l.path.slice(l.path.lastIndexOf('/') + 1);
+    var base = file.replace(/\.[^.]+$/, '') + (lang ? '.' + lang : '');
+    try {
+      tizen.filesystem.resolve(dirPath, function (dir) {
+        dir.listFiles(function (list) {
+          var taken = {};
+          list.forEach(function (f) { taken[f.name.toLowerCase()] = true; });
+          var name = base + '.srt', old = null;
+          if (replace) list.forEach(function (f) { if (f.name.toLowerCase() === name.toLowerCase()) { old = f; name = f.name; } });
+          else for (var n = 2; taken[name.toLowerCase()]; n++) name = base + '.' + n + '.srt';
+          var f = old;
+          if (!f) try { f = dir.createFile(name); } catch (e) { fail('não consegui criar ' + name + ' (' + e.message + ')'); return; }
+          f.openStream('w', function (s) {
+            var err = null;
+            try { s.write(text); } catch (e) { err = e.message; }
+            try { s.close(); } catch (e) { }
+            if (err) fail('não consegui escrever ' + name + ' (' + err + ')'); else { pcLog('legendas gravadas: ' + dirPath + '/' + name); ok(name); }
+          }, function (e) { fail('não consegui abrir ' + name + ' (' + (e && e.message) + ')'); }, 'UTF-8');
+        }, function (e) { fail('não consegui ver a pasta do filme (' + (e && e.message) + ')'); });
+      }, function (e) { fail('não consegui abrir a pasta do filme (' + (e && e.message) + ')'); }, 'rw');
+    } catch (e) { fail(e.message); }
   }
 
   // ---------- espaço e duração de uma pasta ----------
@@ -1294,11 +1354,52 @@
                '<span class="acts"><span class="del" id="d' + i + '" title="Apagar playlist">' + TRASH_SVG + '</span></span></div>' +
              '</div></div>';
   }
+  // legendas de um vídeo (ficheiros .srt e as embutidas no MKV): as línguas, sem repetir ('' = língua desconhecida)
+  function subLangs(l) {
+    var out = [];
+    function add(c) { c = c ? String(c).slice(0, 2).toLowerCase() : ''; if (out.indexOf(c) < 0) out.push(c); }
+    (l.subs || []).forEach(function (s) { add(s && s.lang); });
+    if (l.disk) (embOf(l) || []).forEach(add);
+    return out;
+  }
+
+  // ---------- legendas embutidas nos filmes do disco ----------
+  // Lê o cabeçalho de cada MKV da pasta Movies (um de cada vez, em fundo) e guarda as línguas das faixas de legendas.
+  // id → { s: tamanho do ficheiro, l: ['pt', 'en', ''] } — [] = sem legendas embutidas (ou não é MKV).
+  var embSubs = store.get('embSubs', {}), embBusy = false;
+  function embOf(l) { var e = embSubs[l.id]; return e && e.s === l.sizeBytes ? e.l : null; } // null = ainda não se sabe
+  function pumpEmbedded() {
+    if (embBusy || !window.Mkv || !Mkv.read) return;
+    for (var i = 0; i < disk.length; i++) {
+      var d = disk[i];
+      if (embOf(d) || !d.path) continue;
+      if (!/\.(mkv|mka|webm)$/i.test(d.path)) { embSubs[d.id] = { s: d.sizeBytes, l: [] }; store.set('embSubs', embSubs); continue; }
+      embBusy = true;
+      (function (id, size) {
+        Mkv.read(d.path, function (t) {
+          embBusy = false;
+          var ls = (t || []).filter(function (x) { return x.type === 'subtitle'; }).map(function (x) { return langFromTag(x.lang) || ''; });
+          embSubs[id] = { s: size, l: ls };
+          store.set('embSubs', embSubs);
+          if (ls.length) { if (mode !== 'player') render(); sendLibSoon(false); }
+          setTimeout(pumpEmbedded, 150);
+        });
+      })(d.id, d.sizeBytes);
+      return;
+    }
+    sendLibSoon(false);
+  }
+  function subsBadge(l) {
+    var ls = subLangs(l);
+    if (!ls.length) return '';
+    var named = ls.filter(function (c) { return c; }).map(function (c) { return c.toUpperCase(); });
+    return '<div class="ccbadge" title="Tem legendas">CC' + (named.length ? ' ' + esc(named.slice(0, 3).join(' · ') + (named.length > 3 ? ' +' + (named.length - 3) : '')) : '') + '</div>';
+  }
   function videoTile(l, i) {
     var st = tileState(l), on = !!selected[l.id];
     return '<div class="tile' + (st.playable ? '' : ' pending') + (on ? ' selected' : '') + '" id="t' + i + '">' +
              '<div class="thumb">' + (l.thumbnail || (l.disk && diskThumbs[l.id]) ? '<img class="thumb-img" id="i' + i + '" alt="">' : '<div class="ph">▶</div>') +
-               '<div class="badge">' + sizeOf(l) + '</div><div class="play">▶</div><div class="chk">' + ICON.check + '</div></div>' +
+               '<div class="badge">' + sizeOf(l) + '</div>' + subsBadge(l) + '<div class="play">▶</div><div class="chk">' + ICON.check + '</div></div>' +
              '<div class="info"><div class="title">' + esc(l.title) + '</div>' +
                '<div class="source">' + esc(l.source) + '</div>' +
                '<div class="state ' + st.cls + '" id="s' + i + '">' + esc(st.text) + '</div>' +
