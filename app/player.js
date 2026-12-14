@@ -1050,8 +1050,50 @@
   }
   if (document.readyState !== 'loading') initIcons(); else document.addEventListener('DOMContentLoaded', initIcons);
 
+  // ---------- comando a partir do PC (o leitor do PC tem os mesmos botões) ----------
+  function visibleAspects() { return ASPECTS.filter(function (a) { return !(a.id === 'fill' && eng && eng.canFill === false); }); }
+  function remoteState() {
+    if (!P) return null;
+    var started = !!(eng && eng.started());
+    return {
+      id: P.id, title: $('pTitle').textContent, started: started, paused: !started || eng.paused(),
+      time: Math.round((pendingSeek !== null ? pendingSeek : P.time) * 10) / 10, dur: Math.round((P.dur || 0) * 10) / 10,
+      vol: getVolume(), remaining: showRemaining, error: P.error ? $('playerMsg').textContent.replace(/Voltar sai$/, '').trim() : null,
+      info: $('pInfo').textContent,
+      audio: P.audioList.map(function (a) { return { name: a.name, detail: a.detail || '', lang: a.lang ? String(a.lang) : null }; }), audioSel: P.audio === null ? -1 : P.audio,
+      subs: P.subOptions.map(function (o) { return { name: o.name, detail: o.detail || '', group: o.group }; }),
+      subSel: P.sub ? P.subOptions.indexOf(P.sub) : -1,
+      aspect: P.aspect, aspects: visibleAspects().map(function (a) { return { id: a.id, title: a.title, detail: a.detail }; })
+    };
+  }
+  // c.a: toggle · back · fwd · seek (c.t) · stop (■: início e pausa) · close · start · mute · vol (c.v) · sub (c.i) · audio (c.i) · aspect (c.id) · remaining
+  function remoteCommand(c) {
+    if (!P || !c) return;
+    if (c.a === 'close') { close(); return; }
+    if (menu) closeMenu();
+    if (c.a === 'mute') toggleMute();
+    else if (c.a === 'vol') setVolume(+c.v || 0);
+    else if (c.a === 'remaining') { showRemaining = !showRemaining; updateTime(); }
+    else if (!P.error && eng && eng.started()) {
+      if (c.a === 'toggle') togglePlay();
+      else if (c.a === 'play') { if (eng.paused()) togglePlay(); }
+      else if (c.a === 'pause') { if (!eng.paused()) togglePlay(); }
+      else if (c.a === 'back') seekBy(-10);
+      else if (c.a === 'fwd') seekBy(10);
+      else if (c.a === 'seek' && P.dur) { seekTo(+c.t || 0); flash(+c.t < P.time ? 'back' : 'fwd'); }
+      else if (c.a === 'start') { seekTo(0); toast('Do início'); }
+      else if (c.a === 'stop') stop();
+      else if (c.a === 'sub') { var o = +c.i >= 0 ? P.subOptions[+c.i] : null; if (+c.i < 0 || o) { selectSub(o); toast(o ? 'Legendas: ' + o.name : 'Legendas desligadas'); } }
+      else if (c.a === 'audio' && P.audioList[+c.i]) { selectAudio(+c.i); toast('Áudio: ' + trackName(P.audioList, P.audio)); }
+      else if (c.a === 'aspect') { var asp = visibleAspects().filter(function (a) { return a.id === c.id; })[0]; if (asp) { selectAspect(asp.id); toast('Rácio: ' + asp.title); } }
+    }
+    showControls();
+  }
+
   window.Player = {
     open: open,
+    remote: remoteState,
+    command: remoteCommand,
     close: function () { close(); },
     key: key,
     isOpen: function () { return !!P; },

@@ -86,6 +86,39 @@
     });
   }
 
+  // ---------- leitor comandado pelo PC ----------
+  // Com o leitor aberto, a TV manda o estado dele (tempo, faixas, volume…) de ~0,5 em 0,5 s e recebe os botões
+  // carregados no PC (POST /api/player). Ao fechar, manda uma última vez "nada a dar".
+  var REMOTE_MS = 500, remoteAck = 0, remoteSentOpen = false;
+  function pumpRemote() {
+    var st = Player.isOpen() ? Player.remote() : null;
+    if (!online || (!st && !remoteSentOpen)) { setTimeout(pumpRemote, REMOTE_MS); return; }
+    if (st) st.loop = playlist ? (playlist.name ? playlist.name + ' · ' : '') + (playlist.i + 1) + ' de ' + playlist.ids.length : null;
+    var x = new XMLHttpRequest(), done = false;
+    function next() { if (!done) { done = true; setTimeout(pumpRemote, REMOTE_MS); } }
+    x.open('POST', server + '/api/player', true);
+    x.timeout = 4000;
+    x.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
+    x.onload = function () {
+      if (x.status === 200) {
+        remoteSentOpen = !!st;
+        var d = null;
+        try { d = JSON.parse(x.responseText); } catch (e) { }
+        if (d) {
+          (d.cmds || []).forEach(function (c) {
+            if (!(c.seq > remoteAck)) return;
+            remoteAck = c.seq;
+            try { Player.command(c); } catch (e) { pcLog('comando ' + c.a + ': ' + e.message); }
+          });
+          handlePlayRequest(d.play); // outro vídeo escolhido no PC: abre já, sem esperar pela consulta
+        }
+      }
+      next();
+    };
+    x.onerror = x.ontimeout = next;
+    try { x.send(JSON.stringify({ ack: remoteAck, player: st })); } catch (e) { next(); }
+  }
+
   // os vídeos enviados pelo PC e os filmes da pasta Movies do disco
   function exists(id) { var all = allItems(); for (var i = 0; i < all.length; i++) if (all[i].id === id) return true; return false; }
   function find(id) { for (var i = 0; i < links.length; i++) if (links[i].id === id) return links[i]; return null; }
@@ -1886,6 +1919,7 @@
   render();
   setOnline(false);
   readUsb(function () { poll(); });
+  pumpRemote();
   setInterval(function () { readUsb(); }, 30000);
   scanDisks();
   setInterval(scanDisks, 120000);

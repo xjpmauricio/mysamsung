@@ -26,6 +26,8 @@ App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os
   *Nova playlist* escolhe nome e vídeos. Cada playlist só aparece onde foi criada (início ou a sua pasta) e só tem vídeos
   desse sítio. OK numa playlist abre as opções (reproduzir em loop, escolher os vídeos, mudar o nome, apagar).
   No leitor: OK pausa, ■ termina o loop.
+- **Comando a partir do PC:** com o leitor aberto, a app manda o estado dele ao Manager de ~0,5 em 0,5 s
+  (`POST /api/player`: tempo, faixas, volume, rácio) e faz os botões carregados no leitor do PC (`Player.command`).
 - **Imagens dos filmes da pasta Movies:** esta TV não consegue copiar um frame de vídeo, por isso é o Manager do PC
   que as faz: pede à TV só uns bocados do ficheiro (cabeçalho + ~24 MB a meio no MKV; o índice e um keyframe no MP4),
   tira um keyframe a ~12% do filme com o ffmpeg, e a TV guarda a imagem na pen (`mysamsung/<id>.jpg`) — depois vê-se
