@@ -38,7 +38,7 @@
   var links = store.get('links', []);                   // cópia local da lista
   var files = store.get('files', {});                   // vídeos na pen: id → { path, uri, size, done }
   var pendingDeletes = store.get('pendingDeletes', []); // apagados com o PC desligado
-  var lastJson = '';
+  var lastJson = '', lastPenSig = '';
   var focus = { index: 0, part: 'tile', bar: 0 };       // part: 'tile' | 'sel' | 'del' | 'bar' (barra de ações)
   var mode = 'grid';                                    // 'grid' | 'confirm' | 'resume' | 'pin' | 'menu' | 'name' | 'player'
   var confirmChoice = 0, confirmId = null;
@@ -125,7 +125,16 @@
 
   // A lista mudou no PC: redesenha; o que o PC apagou sai também da pen.
   function onListChanged() {
-    for (var id in files) if (files.hasOwnProperty(id) && !exists(id)) deleteLocal(id);
+    var ch = false;
+    for (var id in files) if (files.hasOwnProperty(id)) {
+      // um vídeo só da pen que o PC passou a conhecer: daqui em diante segue a lista do PC
+      if (files[id].penOnly && find(id)) { files[id].penOnly = false; ch = true; }
+      if (!exists(id)) deleteLocal(id);
+    }
+    if (ch) store.set('files', files);
+    // vídeos novos na lista que talvez já estejam na pen (só quando mudam os vídeos, não o progresso)
+    var sig = links.map(function (l) { return l.id + l.status; }).join();
+    if (sig !== lastPenSig) { lastPenSig = sig; scanPen(); }
     if (downloading && !exists(downloading.id)) cancelDownload();
     if (mode === 'player' && Player.isOpen() && !exists(Player.currentId())) { Player.close(); toast('Este vídeo foi apagado no PC.'); }
     if (mode === 'confirm' && confirmId && !exists(confirmId)) closeConfirm(false);
@@ -224,6 +233,43 @@
     var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return 'disk' + (h >>> 0).toString(36);
   }
+  // O id de um filme é o caminho a partir da raiz do disco ("Movies/…/Filme.mkv"), sem o nome que a TV dá ao disco
+  // (muda de TV para TV, ou com outro USB ligado): assim as pastas e playlists da pen servem noutra TV.
+  // Os ids antigos (caminho completo) passam para os novos com diskIdMap (antigo → novo).
+  var diskIdMap = store.get('diskIdMap', {});
+  function migrateDiskIds() {
+    var map = diskIdMap, o, n = 0;
+    for (o in map) if (map.hasOwnProperty(o)) n++;
+    if (!n) return;
+    var shown0 = false;
+    function move(obj, name) {
+      var ch = false;
+      for (var k in map) if (map.hasOwnProperty(k) && obj.hasOwnProperty(k)) {
+        if (!obj.hasOwnProperty(map[k])) obj[map[k]] = obj[k];
+        delete obj[k]; ch = true;
+      }
+      if (ch) { store.set(name, obj); shown0 = true; }
+    }
+    move(positions, 'positions'); move(durations, 'durations'); move(diskThumbs, 'diskThumbs');
+    if (shown0 && mode !== 'player') render();
+    var ch = false;
+    for (o in plAt) if (plAt.hasOwnProperty(o) && map[plAt[o]]) { plAt[o] = map[plAt[o]]; ch = true; }
+    if (ch) store.set('plAt', plAt);
+    for (o in selected) if (selected.hasOwnProperty(o) && map[o]) { selected[map[o]] = true; delete selected[o]; }
+    if (!libReady) return; // as pastas da pen ainda não foram lidas: faz-se quando forem
+    var need = false;
+    for (o in map) if (map.hasOwnProperty(o) && lib.folderOf.hasOwnProperty(o)) need = true;
+    lib.playlists.forEach(function (p) { p.ids.forEach(function (id) { if (map[id]) need = true; }); });
+    if (!need) return;
+    pcLog('pasta Movies: ids dos filmes passam a não depender do nome do disco');
+    changeLib(function (L) {
+      for (var k in map) if (map.hasOwnProperty(k) && L.folderOf.hasOwnProperty(k)) {
+        if (!L.folderOf.hasOwnProperty(map[k])) L.folderOf[map[k]] = L.folderOf[k];
+        delete L.folderOf[k];
+      }
+      L.playlists.forEach(function (p) { p.ids = p.ids.map(function (id) { return map[id] || id; }); });
+    });
+  }
   function scanDisks() {
     if (!window.tizen || !tizen.filesystem) return;
     if (diskScanning) { diskAgain = true; return; }
@@ -232,14 +278,22 @@
     function done() {
       diskScanning = false;
       found.sort(function (a, b) { return a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1; });
-      var before = JSON.stringify(disk.map(function (x) { return x.path + x.sizeBytes + x.subs.length; }));
-      var after = JSON.stringify(found.map(function (x) { return x.path + x.sizeBytes + x.subs.length; }));
+      // dois discos com o mesmo caminho (raro): o segundo fica com o id do caminho completo
+      var ids = {};
+      found.forEach(function (x) { if (ids[x.id]) x.id = hashId(x.path); ids[x.id] = true; });
+      // ids antigos (com o nome do disco) → novos: pastas, playlists e posições passam para os novos
+      var moved = false;
+      found.forEach(function (x) { var old = hashId(x.path); if (old !== x.id && diskIdMap[old] !== x.id) { diskIdMap[old] = x.id; moved = true; } });
+      if (moved) store.set('diskIdMap', diskIdMap);
+      var before = JSON.stringify(disk.map(function (x) { return x.id + x.path + x.sizeBytes + x.subs.length; }));
+      var after = JSON.stringify(found.map(function (x) { return x.id + x.path + x.sizeBytes + x.subs.length; }));
       if (before !== after) {
         pcLog('pasta Movies: ' + found.length + ' vídeos' + (roots.length ? ' (' + roots.join(', ') + ')' : ' — não encontrada'));
         disk = found;
         store.set('disk', disk);
+        migrateDiskIds(); // antes de desenhar: as imagens já estão nos ids novos
         if (mode !== 'player') render();
-      }
+      } else migrateDiskIds();
       if (diskAgain) { diskAgain = false; scanDisks(); }
     }
     function step(fn) { pending++; try { fn(); } catch (e) { pcLog('Movies: ' + e.message); finish(); } }
@@ -337,7 +391,7 @@
     var ext = (v.name.match(/\.([^.]+)$/) || ['', ''])[1].toUpperCase();
     var uri = 'file://' + v.fullPath;
     return {
-      id: hashId(v.fullPath), disk: true, title: name.replace(/[._]/g, ' '), path: v.fullPath, uri: uri, sizeBytes: v.fileSize,
+      id: hashId(rel + '/' + v.name), disk: true, title: name.replace(/[._]/g, ' '), path: v.fullPath, uri: uri, sizeBytes: v.fileSize,
       source: 'Disco USB · ' + rel + ' · ' + ext, subs: subs, audio: [],
       file: { done: true, path: v.fullPath, uri: uri, size: v.fileSize, subs: subs.map(function (x) { return { n: x.n, path: x.path }; }) }
     };
@@ -364,7 +418,7 @@
 
   // a grelha mostra os vídeos do PC e, a seguir, os da pasta Movies
   var shown = [];
-  function allItems() { return links.concat(disk); }
+  function allItems() { return links.concat(penOnlyItems(), disk); }
   function fileOf(l) { return l.disk ? l.file : files[l.id]; }
   function itemById(id) { var all = allItems(); for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i]; return null; }
 
@@ -373,7 +427,7 @@
   // Fica na pen (mysamsung/library.json — vai com a pen) e numa cópia na TV por pen. "pin" é o hash do PIN
   // (nunca o PIN), calculado da mesma forma no PC (TvLibrary.PinHash). O PC muda-a com "ops" (ver applyOp).
   var LIB_FILE = 'library.json';
-  var lib = emptyLib(), libKey = null, libTimer = null;
+  var lib = emptyLib(), libKey = null, libTimer = null, libReady = false;
   var opSeq = store.get('opSeq', 0);          // última op do PC já aplicada
   var openFolder = null;                       // pasta aberta agora; com PIN, só até sair (ao voltar a entrar pede outra vez)
   var selected = {};                           // vídeos selecionados (id → true): loop ou mover
@@ -419,26 +473,31 @@
   function newId() { return 'f' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
 
   // pastas da pen ligada agora (cada pen tem as suas); chamado quando a pen muda
-  function checkLib() { if (libKey !== 'lib:' + (usb ? usb.label : '')) loadLib(); }
+  function checkLib() { if (libKey !== 'lib:' + (usb ? usb.label : '')) loadLib(); checkPen(); }
   function loadLib() {
     libKey = 'lib:' + (usb ? usb.label : '');
     lib = normLib(store.get(libKey, null));
     store.set('lastLibKey', libKey);
     openFolder = null; selected = {};
+    libReady = false;
     if (mode !== 'player') render();
-    if (!usb) return;
+    // só depois de comparar com a da pen se mudam os ids dos filmes (senão a revisão da TV podia passar à frente da da pen)
+    var ready = function (key) { if (key !== libKey) return; libReady = true; migrateDiskIds(); };
+    var key = libKey;
+    if (!usb) { ready(key); return; }
     withFolder(function (dir) {
       var f = null;
       try { f = dir.resolve(LIB_FILE); } catch (e) { }
-      if (!f) { if (lib.rev) writeLibFile(); return; }
+      if (!f) { if (lib.rev) writeLibFile(); ready(key); return; }
       f.readAsText(function (t) {
         var onPen = null;
         try { onPen = normLib(JSON.parse(t)); } catch (e) { }
         // fica a mais recente: a da pen (mudada noutra TV) ou a cópia da TV (a pen não chegou a ser escrita)
         if (onPen && onPen.rev > lib.rev) { lib = onPen; store.set(libKey, lib); if (mode !== 'player') render(); sendLibSoon(true); }
         else if (!onPen || onPen.rev < lib.rev) writeLibFile();
-      }, function (e) { pcLog('pastas: ler ' + (e && e.message)); }, 'UTF-8');
-    }, function () { });
+        ready(key);
+      }, function (e) { pcLog('pastas: ler ' + (e && e.message)); ready(key); }, 'UTF-8');
+    }, function () { ready(key); });
   }
   // toda a mudança passa por aqui: nova revisão → TV, pen e PC
   function changeLib(fn) {
@@ -453,14 +512,17 @@
   }
   function writeLibFile() {
     if (!usb) return;
-    var text = JSON.stringify(lib);
+    writePenText(LIB_FILE, JSON.stringify(lib), 'pastas');
+  }
+  // escreve um ficheiro de texto na pasta mysamsung da pen
+  function writePenText(name, text, what) {
     withFolder(function (dir) {
       var f = null;
-      try { f = dir.resolve(LIB_FILE); } catch (e) { try { f = dir.createFile(LIB_FILE); } catch (e2) { pcLog('pastas: criar ' + e2.message); return; } }
+      try { f = dir.resolve(name); } catch (e) { try { f = dir.createFile(name); } catch (e2) { pcLog(what + ': criar ' + e2.message); return; } }
       f.openStream('w', function (s) {
-        try { s.write(text); } catch (e) { pcLog('pastas: escrever ' + e.message); }
+        try { s.write(text); } catch (e) { pcLog(what + ': escrever ' + e.message); }
         try { s.close(); } catch (e) { }
-      }, function (e) { pcLog('pastas: abrir ' + (e && e.message)); }, 'UTF-8');
+      }, function (e) { pcLog(what + ': abrir ' + (e && e.message)); }, 'UTF-8');
     }, function () { });
   }
 
@@ -489,7 +551,7 @@
                ext: l.disk ? ((l.path || '').match(/\.([^.\/]+)$/) || ['', ''])[1].toLowerCase() : undefined };
     });
     var ps = Player.state();
-    return { rev: lib.rev, opSeq: opSeq, drive: usb ? usb.label : null, folders: lib.folders, folderOf: lib.folderOf, playlists: lib.playlists, items: items,
+    return { rev: lib.rev, opSeq: opSeq, drive: usb ? usb.label : null, diskIdMap: diskIdMap, folders: lib.folders, folderOf: lib.folderOf, playlists: lib.playlists, items: items,
              now: ps ? { id: ps.id, paused: ps.paused, loop: playlist ? (playlist.name ? playlist.name + ' · ' : '') + (playlist.i + 1) + ' de ' + playlist.ids.length : null } : null };
   }
   function sendLibSoon(force) { if (force) libForce = true; setTimeout(function () { sendLib(false); }, 50); }
@@ -692,6 +754,8 @@
     var f = files[id];
     delete files[id];
     store.set('files', files);
+    penGone[id] = true;
+    if (penVideos[id]) { delete penVideos[id]; writePenSoon(); }
     if (positions[id]) { delete positions[id]; store.set('positions', positions); }
     withFolder(function (dir) {
       // partes de um vídeo grande (também as de uma receção interrompida)
@@ -818,6 +882,8 @@
         var uri = /^\//.test(fullPath) ? 'file://' + fullPath : null;
         files[l.id] = { done: true, path: fullPath, uri: uri, size: size, subs: got, parts: parts ? gotParts : null };
         store.set('files', files);
+        penVideos[l.id] = slimLink(l, files[l.id]); delete penGone[l.id];
+        writePenSoon();
         if (!uri) resolveUri(l.id, fullPath);
         report(l.id, { done: 1, size: size });
         readUsb();
@@ -830,6 +896,120 @@
   }
 
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  // ---------- vídeos do PC que já estão na pen ----------
+  // A pen leva a lista dos vídeos do PC que tem (mysamsung/videos.json). Numa TV que não os recebeu (outra TV, ou esta
+  // depois de reinstalar a app) são reconhecidos pelos ficheiros na pen: não se voltam a receber e veem-se sem o PC.
+  // Os que o PC desta TV não conhece ficam "penOnly": aparecem, mas a lista do PC não os apaga da pen.
+  var VIDS_FILE = 'videos.json';
+  var penVideos = {};       // id → o vídeo como o PC o mandou (sem a imagem)
+  var penKey = null, penLoaded = false, penTimer = null;
+  var penGone = {};         // apagados nesta sessão: não se reconhecem outra vez (o ficheiro pode ainda lá estar)
+
+  function slimLink(l, f) {
+    var c = JSON.parse(JSON.stringify(l));
+    c.thumbnail = l.thumbnail ? 1 : null;   // a imagem fica na pen ({id}.jpg)
+    c.status = 'ontv'; c.progress = 0; c.tvProgress = 0; c.error = null; c.directPath = null;
+    if (f && f.size) { c.sizeBytes = f.size; c.sizeIsEstimate = false; }
+    return c;
+  }
+  // os vídeos que só a pen conhece (para a grelha)
+  function penOnlyItems() {
+    var out = [];
+    for (var id in files) if (files.hasOwnProperty(id) && files[id].penOnly && penVideos[id] && !find(id)) out.push(penVideos[id]);
+    return out;
+  }
+  // a pen mudou: esquece os da pen anterior e lê esta
+  function checkPen() {
+    var k = usb ? usb.label : null;
+    if (k === penKey) return;
+    penKey = k; penLoaded = false; penVideos = {};
+    var had = false;
+    for (var id in files) if (files.hasOwnProperty(id) && files[id].penOnly) { delete files[id]; had = true; }
+    if (had) { store.set('files', files); render(); }
+    if (usb) scanPen();
+  }
+  function scanPen() {
+    var key = penKey;
+    if (!usb || !key) return;
+    withFolder(function (dir) {
+      dir.listFiles(function (list) {
+        if (key !== penKey) return;
+        var names = {};
+        list.forEach(function (f) { if (!f.isDirectory) names[f.name] = f; });
+        if (penLoaded || !names[VIDS_FILE]) { penLoaded = true; adoptFromPen(names); return; }
+        names[VIDS_FILE].readAsText(function (t) {
+          if (key !== penKey) return;
+          var j = null;
+          try { j = JSON.parse(t); } catch (e) { }
+          if (j && typeof j === 'object') for (var id in j) if (j.hasOwnProperty(id) && j[id] && j[id].id === id && !penVideos[id]) penVideos[id] = j[id];
+          penLoaded = true;
+          adoptFromPen(names);
+        }, function (e) { pcLog('pen: ler ' + VIDS_FILE + ' ' + (e && e.message)); }, 'UTF-8'); // sem ler, não escreve por cima
+      }, function (e) { pcLog('pen: listar ' + (e && e.message)); });
+    }, function () { });
+  }
+  // um vídeo cujos ficheiros estão todos na pen → a entrada de "files" (como no fim de uma receção)
+  function fileFromPen(l, names) {
+    if (l.status !== 'ready' && l.status !== 'ontv') return null;
+    // tamanho certo (com folga de 1%): um ficheiro de uma receção interrompida não conta
+    var near = function (got, want) { return got > 0 && (!(want > 0) || Math.abs(got - want) <= want * 0.01); };
+    var uriOf = function (f) { return /^\//.test(f.fullPath) ? 'file://' + f.fullPath : f.toURI(); };
+    var parts = l.parts && l.parts.length > 1 ? l.parts : null, gotParts = null, first, size = 0;
+    if (parts) {
+      gotParts = [];
+      for (var k = 0; k < parts.length; k++) {
+        var pf = names[l.id + '.p' + pad2(parts[k].n) + '.mkv'];
+        if (!pf || !near(pf.fileSize, parts[k].bytes)) return null;
+        gotParts.push({ path: pf.fullPath, uri: uriOf(pf), start: parts[k].start, dur: parts[k].duration });
+        size += pf.fileSize;
+      }
+      first = gotParts[0];
+    } else {
+      var vf = names[l.id + '.' + (l.ext || 'mp4')];
+      if (!vf || !near(vf.fileSize, l.sizeIsEstimate ? 0 : l.sizeBytes)) return null;
+      first = { path: vf.fullPath, uri: uriOf(vf) };
+      size = vf.fileSize;
+    }
+    var subs = [];
+    (l.subs || []).forEach(function (s) { var sf = names[l.id + '.s' + s.n + '.srt']; if (sf) subs.push({ n: s.n, path: sf.fullPath }); });
+    var f = { done: true, path: first.path, uri: first.uri, size: size, subs: subs, parts: gotParts };
+    var tf = names[l.id + '.jpg'];
+    if (tf) { f.thumbUri = uriOf(tf) + '?v=' + Date.now(); f.thumbAt = l.thumbAtSec; }
+    return f;
+  }
+  function adoptFromPen(names) {
+    var n = 0, dirty = false, id;
+    // os que esta TV recebeu antes de haver a lista na pen
+    for (id in files) if (files.hasOwnProperty(id) && files[id].done && !files[id].penOnly && !penVideos[id]) {
+      var mine = find(id), p = files[id].path || '';
+      if (mine && names[p.slice(p.lastIndexOf('/') + 1)]) { penVideos[id] = slimLink(mine, files[id]); dirty = true; }
+    }
+    // candidatos: os da lista do PC e os da lista da pen
+    var cands = links.slice();
+    for (id in penVideos) if (penVideos.hasOwnProperty(id) && !find(id)) cands.push(penVideos[id]);
+    cands.forEach(function (l) {
+      if (penGone[l.id] || (files[l.id] && files[l.id].done) || (downloading && downloading.id === l.id)) return;
+      var f = fileFromPen(l, names);
+      if (!f) return;
+      f.penOnly = !find(l.id);
+      files[l.id] = f; n++;
+      if (!penVideos[l.id]) { penVideos[l.id] = slimLink(l, f); dirty = true; }
+    });
+    if (n) {
+      store.set('files', files);
+      pcLog('pen: ' + n + ' vídeo(s) já estavam na pen — não se voltam a receber');
+      if (mode !== 'player') render();
+      sendLibSoon(true);
+      pumpDownloads(); // os que o PC ainda tem "a enviar" passam a entregues
+    }
+    if (dirty) writePenSoon();
+  }
+  function writePenSoon() { clearTimeout(penTimer); penTimer = setTimeout(writePen, 600); }
+  function writePen() {
+    if (!usb || !penLoaded || usb.label !== penKey) return;
+    writePenText(VIDS_FILE, JSON.stringify(penVideos), 'lista da pen');
+  }
 
   // ---------- imagens dos tiles (guardadas na pen ao lado do vídeo) ----------
   function thumbSrc(l) {
@@ -1319,7 +1499,18 @@
     for (var d = 0; d < disk.length; d++) if (disk[d].id === id) { deleteDiskMovie(disk[d]); forget(id); return; }
     var idx = -1;
     for (var i = 0; i < links.length; i++) if (links[i].id === id) idx = i;
-    if (idx < 0) return;
+    if (idx < 0) {
+      // vídeo que só a pen conhece (o PC não o tem): sai só da pen
+      var pv = files[id] && files[id].penOnly ? penVideos[id] : null;
+      if (!pv) return;
+      deleteLocal(id);
+      if (Player.isOpen() && Player.currentId() === id) Player.close();
+      if (focus.part === 'sel') focus.part = 'tile';
+      forget(id);
+      render();
+      toast('Apagado: ' + pv.title);
+      return;
+    }
     var l = links[idx];
     links.splice(idx, 1);
     store.set('links', links);
