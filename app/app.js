@@ -303,17 +303,50 @@
     function walk(dir, rel, depth) {
       step(function () {
         dir.listFiles(function (list) {
-          var srts = [], vids = [];
+          var srts = [], vids = [], manifests = [], byName = {};
           list.forEach(function (f) {
             if (f.isDirectory) { if (depth < 3 && f.name.charAt(0) !== '.') walk(f, rel + '/' + f.name, depth + 1); return; }
+            byName[f.name] = f;
             if (/\.srt$/i.test(f.name)) srts.push(f);
+            else if (/\.mysamsung-parts\.json$/i.test(f.name)) manifests.push(f);
+            else if (/\.mysamsung-download\.json$/i.test(f.name)) { if (!dls.some(function (j) { return f.name === dlJobFile(j); })) dlAdopt(f); }
             else if (VIDEO_RX.test(f.name) && f.fileSize > 0) vids.push(f);
           });
-          vids.forEach(function (v) {
-            var m = movieFrom(v, rel, srts, vids.length);
+          // filmes em partes (descarregados pela TV): "Filme.pt01.mkv", "Filme.pt02.mkv"… + Filme.mysamsung-parts.json
+          // → um só filme, igual aos outros (as partes não aparecem sozinhas)
+          var partOf = /^(.*)\.pt\d\d\.[^.]+$/;
+          var stems = {};
+          manifests.forEach(function (mf) { stems[mf.name.replace(/\.mysamsung-parts\.json$/i, '')] = mf; });
+          var single = vids.filter(function (v) { var m = partOf.exec(v.name); return !(m && stems[m[1]]); });
+          var count = single.length + manifests.length;
+          single.forEach(function (v) {
+            var m = movieFrom(v, rel, srts, count);
             found.push(m);
             // .srt sem a língua no nome: descobre-se pelo texto
             m.subs.forEach(function (x) { if (x.detect) step(function () { detectSrt(x, finish); }); });
+          });
+          manifests.forEach(function (mf) {
+            step(function () {
+              mf.readAsText(function (t) {
+                var man = null;
+                try { man = JSON.parse(t); } catch (e) { }
+                var files = man && man.parts && man.parts.map(function (p) { return byName[p.file]; });
+                if (!files || !files.length || files.some(function (x) { return !x; })) { finish(); return; } // falta uma parte
+                var total = 0;
+                files.forEach(function (x) { total += x.fileSize; });
+                var m = movieFrom({ name: man.file, fullPath: files[0].fullPath, fileSize: total }, rel, srts, count);
+                m.fileName = man.file;
+                m.readSize = files[0].fileSize;
+                m.partPaths = files.map(function (x) { return x.fullPath; }).concat([mf.fullPath]);
+                if (man.dur > 0) m.durationSec = man.dur;
+                m.file.parts = man.parts.map(function (p, k) {
+                  return { path: files[k].fullPath, uri: 'file://' + files[k].fullPath, start: +p.start || 0, dur: +p.dur || 0, abs: true };
+                });
+                found.push(m);
+                m.subs.forEach(function (x) { if (x.detect) step(function () { detectSrt(x, finish); }); });
+                finish();
+              }, function () { finish(); }, 'UTF-8');
+            });
           });
           finish();
         }, function (e) { pcLog('Movies ' + rel + ': ' + (e && e.message)); finish(); });
@@ -550,7 +583,8 @@
       return { id: l.id, title: l.title, disk: !!l.disk, source: l.source || '', size: (f && f.size) || l.sizeBytes || 0,
                state: st.text, ok: st.playable, cls: st.cls, thumb: !!l.thumbnail, dur: Math.round(durOf(l)),
                ext: l.disk ? ((l.path || '').match(/\.([^.\/]+)$/) || ['', ''])[1].toLowerCase() : undefined,
-               file: l.disk ? (l.path || '').slice((l.path || '').lastIndexOf('/') + 1) : undefined,
+               file: l.disk ? l.fileName || (l.path || '').slice((l.path || '').lastIndexOf('/') + 1) : undefined,
+               readSize: l.readSize || undefined,
                subLangs: subLangs(l), embSubs: l.disk ? embOf(l) : undefined,
                subs: l.disk ? (l.subs || []).map(function (s) { return String(s.path || '').slice(String(s.path || '').lastIndexOf('/') + 1); }) : undefined };
     });
@@ -670,7 +704,8 @@
     try { x.send(); } catch (e) { fail(e.message); }
   }
   function saveSubs(l, lang, replace, text, ok, fail) {
-    var dirPath = l.path.slice(0, l.path.lastIndexOf('/')), file = l.path.slice(l.path.lastIndexOf('/') + 1);
+    // filme em partes: o nome do filme (Filme.mkv), não o da 1.ª parte
+    var dirPath = l.path.slice(0, l.path.lastIndexOf('/')), file = l.fileName || l.path.slice(l.path.lastIndexOf('/') + 1);
     var base = file.replace(/\.[^.]+$/, '') + (lang ? '.' + lang : '');
     try {
       tizen.filesystem.resolve(dirPath, function (dir) {
@@ -1217,6 +1252,714 @@
     request('GET', q, function () { });
   }
 
+  // ================= downloads: links de filmes que a TV descarrega para o disco USB =================
+  // Os links chegam do Manager do PC (separador Downloads), já verificados: tamanho, tipo e, nos MKV com mais de
+  // 2 GB, as partes (esta TV não grava ficheiros com 2 GB ou mais). O download é feito aqui, pela TV, para a pasta de
+  // destino no disco (Movies/<pasta da app>), onde ficam também os ficheiros do download em curso:
+  //   Filme.mkv.download (ou Filme.pt01.mkv.download…) e Filme.mysamsung-download.json (o estado, para retomar).
+  // Só no fim, depois de verificado, o filme passa a Filme.mkv (ou Filme.pt01.mkv… + Filme.mysamsung-parts.json) e
+  // aparece como card na pasta escolhida. As ações (pausar, retomar, apagar…) vêm do PC ou do comando, e o estado
+  // vai para o PC (POST /api/downloads) — o PC mostra o mesmo que a TV.
+  // TV desligada / sem rede: o que estava a descarregar recomeça sozinho quando a app voltar a abrir (a parte em
+  // curso recomeça do início dela; as partes já completas ficam).
+  var DL_SLOTS = 2, DL_MARGIN = 100 * 1048576;
+  var dls = store.get('dls', []);
+  var dlAck = store.get('dlAck', 0);
+  var dlRun = {};              // id → { dlId, k, lastB, lastT, speed } — só nesta sessão
+  var dlDirs = {};             // id → pasta de destino (File)
+  var DL_ACTIVE = { active: 1, verifying: 1 };
+  function dlFind(id) { for (var i = 0; i < dls.length; i++) if (dls[i].id === id) return dls[i]; return null; }
+  function dlSaveNow() { store.set('dls', dls); }
+  function dlTotal(j) { if (!j.parts) return j.size; var t = 0; j.parts.forEach(function (p) { t += p.to - p.from + 1; }); return t; }
+  function dlGot(j) { return (j.got || 0) + (j.cur || 0); }
+  function dlRemaining(j) { return Math.max(0, dlTotal(j) - dlGot(j)); }
+  function dlNParts(j) { return j.parts ? j.parts.length : 1; }
+  function dlTmp(j, k) { return j.file + (j.parts ? '.pt' + pad2(k + 1) : '') + '.' + j.ext + '.download'; }
+  function dlJobFile(j) { return j.file + '.mysamsung-download.json'; }
+  function dlSafe(s) { return String(s || '').replace(/[\\\/:*?"<>|\x00-\x1F]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 80) || 'Pasta'; }
+
+  // pasta Movies do disco (criada se não existir) e a subpasta da pasta da app escolhida
+  function dlDir(j, ok, fail) {
+    if (dlDirs[j.id]) { ok(dlDirs[j.id]); return; }
+    if (!usb) { fail('Liga o disco USB à TV'); return; }
+    try {
+      tizen.filesystem.resolve(usb.label, function (root) {
+        root.listFiles(function (top) {
+          var movies = null;
+          top.forEach(function (f) { if (f.isDirectory && DISK_FOLDER.test(f.name) && !movies) movies = f; });
+          try { if (!movies) movies = root.createDirectory('Movies'); } catch (e) { fail('não consegui criar a pasta Movies (' + e.message + ')'); return; }
+          var rel = movies.name, dir = movies;
+          if (j.folderName) {
+            var sub = dlSafe(j.folderName);
+            try { dir = movies.resolve(sub); } catch (e) { try { dir = movies.createDirectory(sub); } catch (e2) { fail('não consegui criar a pasta ' + sub + ' (' + e2.message + ')'); return; } }
+            rel += '/' + sub;
+          }
+          j.rel = rel;
+          dlDirs[j.id] = dir;
+          ok(dir);
+        }, function (e) { fail('não consegui ver o disco (' + (e && e.message) + ')'); });
+      }, function (e) { fail('não consegui abrir o disco (' + (e && e.message) + ')'); }, 'rw');
+    } catch (e) { fail(e.message); }
+  }
+  function dlDel(dir, name, cb) {
+    try { dir.deleteFile(dir.fullPath + '/' + name, function () { if (cb) cb(); }, function () { if (cb) cb(); }); }
+    catch (e) { if (cb) cb(); }
+  }
+  function dlSize(path, cb) {
+    try { tizen.filesystem.resolve(path, function (f) { cb(f.fileSize); }, function () { cb(-1); }, 'r'); } catch (e) { cb(-1); }
+  }
+  // escreve base64 num ficheiro: 'rw' na posição dada (por cima, sem cortar o resto) ou 'a' no fim
+  function dlWrite(path, b64, mode, pos, cb) {
+    try {
+      tizen.filesystem.resolve(path, function (f) {
+        f.openStream(mode, function (s) {
+          var err = null;
+          try { if (pos !== null) s.position = pos; s.writeBase64(b64); } catch (e) { err = e.message || String(e); }
+          try { s.close(); } catch (e) { }
+          cb(err);
+        }, function (e) { cb('abrir: ' + (e && e.message)); }, 'UTF-8');
+      }, function (e) { cb('ficheiro: ' + (e && e.message)); }, 'rw');
+    } catch (e) { cb(e.message); }
+  }
+  function dlRead(path, pos, n, cb) {
+    try {
+      tizen.filesystem.resolve(path, function (f) {
+        f.openStream('r', function (s) {
+          var b = null;
+          try { s.position = pos; b = s.readBytes(n); } catch (e) { }
+          try { s.close(); } catch (e) { }
+          cb(b);
+        }, function () { cb(null); }, 'UTF-8');
+      }, function () { cb(null); }, 'r');
+    } catch (e) { cb(null); }
+  }
+  function dlBytesAre(b, arr) { if (!b || b.length < arr.length) return false; for (var i = 0; i < arr.length; i++) if (b[i] !== arr[i]) return false; return true; }
+  var EBML_MAGIC = [0x1A, 0x45, 0xDF, 0xA3], CLUSTER_ID = [0x1F, 0x43, 0xB6, 0x75];
+
+  // o estado de um download, também no disco ao lado dele (sem o que só interessa nesta sessão)
+  function dlWriteJobFile(j) {
+    var dir = dlDirs[j.id];
+    if (!dir || j.state === 'done') return;
+    var name = dlJobFile(j), f = null;
+    try { f = dir.resolve(name); } catch (e) { try { f = dir.createFile(name); } catch (e2) { return; } }
+    var copy = JSON.parse(JSON.stringify(j));
+    copy.cur = 0; delete copy.dlId;
+    f.openStream('w', function (s) { try { s.write(JSON.stringify(copy)); } catch (e) { } try { s.close(); } catch (e) { } }, function () { }, 'UTF-8');
+  }
+
+  var dlDirty = false, dlSaveTimer = null;
+  // mudou algo: guarda, redesenha e manda ao PC já
+  function dlChanged() {
+    dlSaveNow();
+    dlDirty = true;
+    if (view === 'downloads' && mode !== 'player') dlRender(); else paintTabs();
+    clearTimeout(dlSyncTimer); dlSyncTimer = setTimeout(dlSync, 60);
+  }
+
+  // ---------- motor ----------
+  function dlPump() {
+    if (!window.tizen || !tizen.download) return;
+    var now = Date.now(), act = 0;
+    dls.forEach(function (j) {
+      if ((j.state === 'waiting' || j.state === 'nospace') && now >= (j.nextTry || 0)) { j.state = 'queued'; }
+      if (DL_ACTIVE[j.state]) act++;
+    });
+    for (var i = 0; i < dls.length && act < DL_SLOTS; i++) if (dls[i].state === 'queued') { act++; dlStart(dls[i]); }
+  }
+
+  // espera e tenta outra vez (rede, disco desligado, servidor em baixo…)
+  function dlWait(j, msg, ms) {
+    dlStop(j);
+    j.state = 'waiting'; j.error = msg; j.nextTry = Date.now() + ms; j.cur = 0;
+    pcLog('download ' + j.id + ': ' + msg);
+    dlChanged();
+  }
+  function dlFail(j, msg) {
+    dlStop(j);
+    j.state = 'failed'; j.error = msg; j.cur = 0;
+    pcLog('download ' + j.id + ' falhou: ' + msg);
+    dlChanged();
+  }
+  // para o pedido ao gestor de downloads (se houver)
+  function dlStop(j) {
+    var r = dlRun[j.id];
+    delete dlRun[j.id];
+    if (r && r.dlId) { r.dead = true; try { tizen.download.cancel(r.dlId); } catch (e) { } }
+  }
+
+  function dlStart(j) {
+    j.state = 'active'; j.error = null; j.cur = 0;
+    if (!usb) { dlWait(j, 'À espera do disco USB (liga-o à TV)', 30000); return; }
+    // espaço: o que falta deste e dos outros que estão a descarregar
+    var need = DL_MARGIN;
+    dls.forEach(function (o) { if (o === j || DL_ACTIVE[o.state]) need += dlRemaining(o); });
+    if (usb.total && usb.free < need) {
+      j.state = 'nospace'; j.nextTry = Date.now() + 60000;
+      j.error = 'Sem espaço no disco: faltam ' + fmtSize(need - usb.free) + ' (' + fmtSize(usb.free) + ' livres)';
+      dlChanged();
+      return;
+    }
+    dlChanged();
+    dlDir(j, function (dir) { dlWriteJobFile(j); dlPart(j, dir); }, function (m) { dlWait(j, m, 30000); });
+  }
+
+  function dlPart(j, dir) {
+    if (j.state !== 'active') return;
+    var k = j.partsDone || 0;
+    if (k >= dlNParts(j)) { dlFinish(j, dir); return; }
+    var p = j.parts ? j.parts[k] : null, name = dlTmp(j, k);
+    dlDel(dir, name, function () {
+      if (j.state !== 'active') return;
+      var run = { k: k, lastB: 0, lastT: Date.now(), speed: (dlRun[j.id] && dlRun[j.id].speed) || j.speed || 0 };
+      dlRun[j.id] = run;
+      try {
+        var hdr = p ? { Range: 'bytes=' + p.from + '-' + p.to } : undefined;
+        // espaços e acentos no link têm de ir escapados (o download da TV manda-os tal e qual)
+        var safeUrl = j.url.replace(/[\s"<>`{}|\\^]/g, function (c) { return encodeURIComponent(c); }).replace(/[^\x00-\x7f]+/g, function (c) { return encodeURIComponent(c); });
+        var req = new tizen.DownloadRequest(safeUrl, dir.fullPath, name, 'ALL', hdr);
+        if (k === 0 || p) pcLog('download ' + j.id + ' → ' + dir.fullPath + '/' + name + (p ? ' (parte ' + (k + 1) + ' de ' + j.parts.length + ', ' + fmtSize(p.to - p.from + 1) + ')' : ' (' + fmtSize(j.size) + ')'));
+        run.dlId = tizen.download.start(req, {
+          onprogress: function (id, received) {
+            if (run.dead || dlRun[j.id] !== run) return;
+            j.cur = received;
+            var now = Date.now(), dt = (now - run.lastT) / 1000;
+            if (dt >= 1) {
+              var inst = (received - run.lastB) / dt;
+              run.speed = run.speed ? run.speed * 0.7 + inst * 0.3 : inst;
+              j.speed = run.speed;
+              run.lastB = received; run.lastT = now;
+            }
+            // o servidor ignorou o pedido de uma parte e manda o ficheiro todo
+            if (p && received > p.to - p.from + 1 + 1048576) { dlFail(j, 'O servidor deixou de aceitar downloads por partes.'); return; }
+            dlPaintSoon();
+          },
+          oncompleted: function (id, fullPath) {
+            if (run.dead || dlRun[j.id] !== run) return;
+            run.dlId = null;
+            dlCheckPart(j, dir, k, fullPath);
+          },
+          onfailed: function (id, err) {
+            if (run.dead || dlRun[j.id] !== run) return;
+            run.dlId = null;
+            var msg = (err && (err.message || err.name)) || 'erro';
+            var http = /HTTP status:\s*(\d{3})/.exec(msg), code = http ? +http[1] : 0;
+            if (!usb) { readUsb(); dlWait(j, 'O disco USB foi desligado', 30000); return; }
+            if (code >= 400 && code < 500) {
+              j.httpFails = (j.httpFails || 0) + 1;
+              if (j.httpFails >= 3) {
+                dlFail(j, code === 404 || code === 410 ? 'O ficheiro já não existe no servidor (o link pode ter expirado).'
+                        : code === 403 || code === 401 ? 'O servidor recusou o acesso (o link pode ter expirado).'
+                        : 'O servidor respondeu com erro ' + code + '.');
+                return;
+              }
+            }
+            readUsb(function () {
+              if (usb && usb.total && usb.free < 50 * 1048576) { j.state = 'nospace'; j.nextTry = Date.now() + 60000; j.error = 'Sem espaço no disco'; j.cur = 0; delete dlRun[j.id]; dlChanged(); return; }
+              // rede: tenta outra vez cada vez mais espaçado (5 s … 5 min)
+              j.netFails = (j.netFails || 0) + 1;
+              var wait = Math.min(300000, 5000 * Math.pow(2, Math.min(6, j.netFails - 1)));
+              dlWait(j, 'Sem ligação ao servidor (' + msg + ') — tenta outra vez em ' + Math.round(wait / 1000) + ' s', wait);
+            });
+          },
+          oncanceled: function () { }
+        });
+        j.dlId = run.dlId;
+        dlSaveNow();
+      } catch (e) { dlWait(j, 'Não foi possível começar (' + e.message + ')', 30000); }
+    });
+  }
+
+  // uma parte (ou o ficheiro todo) chegou: confere o tamanho; numa parte de MKV, põe-lhe o cabeçalho e o índice
+  function dlCheckPart(j, dir, k, path) {
+    var p = j.parts ? j.parts[k] : null, want = p ? p.to - p.from + 1 : j.size;
+    dlSize(path, function (sz) {
+      if (j.state !== 'active') return;
+      if (sz !== want) {
+        if (p && sz === j.size) { dlFail(j, 'O servidor não aceitou o download por partes.'); return; }
+        j.bad = (j.bad || 0) + 1;
+        if (j.bad > 5) { dlFail(j, 'O download chega sempre incompleto (' + fmtSize(sz) + ' de ' + fmtSize(want) + ').'); return; }
+        dlWait(j, 'Chegou incompleto (' + fmtSize(Math.max(0, sz)) + ' de ' + fmtSize(want) + ') — a repetir' + (p ? ' esta parte' : ''), 5000);
+        return;
+      }
+      var done = function () {
+        j.partsDone = k + 1; j.got = (j.got || 0) + want; j.cur = 0; j.netFails = 0; j.httpFails = 0;
+        dlChanged();
+        dlWriteJobFile(j);
+        dlPart(j, dir);
+      };
+      if (!p) { done(); return; }
+      // parte de um MKV: cabeçalho do filme por cima dos primeiros bytes, índice no fim
+      dlWrite(path, p.head, 'rw', 0, function (err) {
+        if (err) { dlWait(j, 'Não consegui escrever o cabeçalho da parte ' + (k + 1) + ' (' + err + ')', 15000); return; }
+        dlWrite(path, p.cues, 'a', null, function (err2) {
+          if (err2) { dlWait(j, 'Não consegui escrever o índice da parte ' + (k + 1) + ' (' + err2 + ')', 15000); return; }
+          dlSize(path, function (sz2) {
+            dlRead(path, 0, 4, function (b0) {
+              dlRead(path, p.hl, 4, function (b1) {
+                if (sz2 !== p.bytes || !dlBytesAre(b0, EBML_MAGIC) || !dlBytesAre(b1, CLUSTER_ID)) {
+                  pcLog('download ' + j.id + ': parte ' + (k + 1) + ' não confere (' + sz2 + ' de ' + p.bytes + ')');
+                  j.bad = (j.bad || 0) + 1;
+                  if (j.bad > 5) { dlFail(j, 'A parte ' + (k + 1) + ' fica sempre danificada.'); return; }
+                  dlWait(j, 'A parte ' + (k + 1) + ' ficou danificada — a repetir', 5000);
+                  return;
+                }
+                done();
+              });
+            });
+          });
+        });
+      });
+    });
+  }
+
+  // tudo descarregado: nomes finais, verificação do filme e passa a card na pasta escolhida
+  function dlFinish(j, dir) {
+    j.state = 'verifying'; j.error = null; j.cur = 0;
+    dlChanged();
+    var n = dlNParts(j);
+    dir.listFiles(function (list) {
+      var taken = {};
+      list.forEach(function (f) { taken[f.name.toLowerCase()] = true; });
+      // um filme com o mesmo nome já na pasta: "Filme (2)"
+      var stem = j.file, finalNames;
+      function names(s) {
+        var out = [];
+        for (var k = 0; k < n; k++) out.push(s + (j.parts ? '.pt' + pad2(k + 1) : '') + '.' + j.ext);
+        return out;
+      }
+      for (var t = 2; ; t++) {
+        finalNames = names(stem);
+        var clash = finalNames.some(function (x) { return taken[x.toLowerCase()]; }) || (j.parts && taken[(stem + '.' + j.ext).toLowerCase()]);
+        if (!clash) break;
+        stem = j.file + ' (' + t + ')';
+      }
+      var manifest = j.parts ? {
+        v: 1, title: j.title, file: stem + '.' + j.ext, dur: j.dur || 0, size: 0, url: j.url,
+        parts: j.parts.map(function (p, k) { return { file: finalNames[k], bytes: p.bytes, start: p.start, dur: p.dur }; })
+      } : null;
+      if (manifest) manifest.parts.forEach(function (x) { manifest.size += x.bytes; });
+
+      // 1) com partes: primeiro o ficheiro que as junta (senão a pasta Movies mostrava-as por um instante como filmes)
+      var writeManifest = function (cb) {
+        if (!manifest) { cb(null); return; }
+        var mf = null, mname = stem + '.mysamsung-parts.json';
+        try { mf = dir.resolve(mname); } catch (e) { try { mf = dir.createFile(mname); } catch (e2) { cb(e2.message); return; } }
+        mf.openStream('w', function (s) {
+          var err = null;
+          try { s.write(JSON.stringify(manifest)); } catch (e) { err = e.message; }
+          try { s.close(); } catch (e) { }
+          cb(err);
+        }, function (e) { cb(e && e.message); }, 'UTF-8');
+      };
+      // 2) os ficheiros .download passam aos nomes finais
+      var k = 0;
+      var renameNext = function () {
+        if (k >= n) { verify(); return; }
+        var from = dir.fullPath + '/' + dlTmp(j, k), to = dir.fullPath + '/' + finalNames[k];
+        k++;
+        try { dir.moveTo(from, to, false, renameNext, function (e) { dlFail(j, 'Não consegui dar o nome final ao ficheiro (' + (e && e.message) + ')'); }); }
+        catch (e) { dlFail(j, 'Não consegui dar o nome final ao ficheiro (' + e.message + ')'); }
+      };
+      // 3) integridade: tamanho e início de cada ficheiro, e o filme lê-se (duração no cabeçalho)
+      var verify = function () {
+        var first = dir.fullPath + '/' + finalNames[0], i = 0, total = 0;
+        var nextSize = function () {
+          if (i >= n) { content(); return; }
+          var want = j.parts ? j.parts[i].bytes : j.size, path = dir.fullPath + '/' + finalNames[i];
+          i++;
+          dlSize(path, function (sz) {
+            if (sz !== want) { broken('o ficheiro ' + finalNames[i - 1] + ' tem ' + fmtSize(sz) + ' em vez de ' + fmtSize(want)); return; }
+            total += sz;
+            nextSize();
+          });
+        };
+        var content = function () {
+          dlRead(first, 0, 12, function (b) {
+            var c = j.container || j.ext;
+            var okMagic = c === 'mkv' || c === 'webm' ? dlBytesAre(b, EBML_MAGIC)
+                        : c === 'mp4' ? b && b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70
+                        : c === 'ts' ? b && b[0] === 0x47
+                        : c === 'avi' ? b && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 : !!b;
+            if (!okMagic) { broken('o início do ficheiro não é de um ' + String(c).toUpperCase()); return; }
+            if (!/^(mkv|webm|mp4)$/.test(c) || !window.Mkv || !Mkv.duration) { finished(); return; }
+            Mkv.duration(first, function (sec) {
+              if (!(sec > 0)) { broken('não consegui ler a duração do filme'); return; }
+              if (j.dur > 0 && Math.abs(sec - j.dur) > 5) { broken('a duração não confere (' + Math.round(sec) + ' s em vez de ' + Math.round(j.dur) + ' s)'); return; }
+              finished();
+            });
+          });
+        };
+        nextSize();
+      };
+      var broken = function (why) {
+        pcLog('download ' + j.id + ': verificação falhou — ' + why);
+        dlFail(j, 'O filme descarregado está danificado (' + why + '). Tenta outra vez.');
+        j.partsDone = 0; j.got = 0; dlSaveNow();
+        finalNames.forEach(function (x) { dlDel(dir, x); });
+        if (manifest) dlDel(dir, stem + '.mysamsung-parts.json');
+      };
+      var finished = function () {
+        var id = hashId(j.rel + '/' + stem + '.' + j.ext);
+        dlDel(dir, dlJobFile(j));
+        j.state = 'done'; j.doneAt = Date.now(); j.final = stem + '.' + j.ext; j.movieId = id; j.speed = 0;
+        j.got = dlTotal(j); j.cur = 0;
+        // o cabeçalho e o índice das partes já não são precisos (poupa espaço na TV)
+        if (j.parts) j.parts = j.parts.map(function (p) { return { from: p.from, to: p.to, bytes: p.bytes }; });
+        delete dlDirs[j.id];
+        if (j.folder && folderById(j.folder)) changeLib(function (L) { L.folderOf[id] = j.folder; });
+        pcLog('download ' + j.id + ' concluído: ' + j.rel + '/' + j.final + (j.parts ? ' (' + n + ' partes)' : ''));
+        dlChanged();
+        readUsb();
+        scanDisks();
+        if (mode !== 'player' && !(j.folder && isLocked(folderById(j.folder)))) toast('Download concluído: ' + j.title);
+        dlPump();
+      };
+      writeManifest(function (err) {
+        if (err) { dlFail(j, 'Não consegui gravar o ficheiro das partes (' + err + ')'); return; }
+        renameNext();
+      });
+    }, function (e) { dlWait(j, 'Não consegui ver a pasta de destino (' + (e && e.message) + ')', 15000); });
+  }
+
+  // ---------- ações (do comando ou do PC) ----------
+  function dlPause(j) {
+    if (!j || j.state === 'done' || j.state === 'failed' || j.state === 'paused') return;
+    var r = dlRun[j.id];
+    // o gestor de downloads pausa sem perder o que já veio; se não der, recomeça esta parte ao retomar
+    if (r && r.dlId) { try { tizen.download.pause(r.dlId); r.paused = true; } catch (e) { dlStop(j); j.cur = 0; } }
+    j.state = 'paused'; j.speed = 0;
+    dlChanged();
+    dlPump();
+  }
+  function dlResume(j) {
+    if (!j || j.state !== 'paused') return;
+    var r = dlRun[j.id];
+    if (r && r.dlId && r.paused) {
+      try { tizen.download.resume(r.dlId); r.paused = false; j.state = 'active'; r.lastT = Date.now(); r.lastB = j.cur || 0; dlChanged(); return; }
+      catch (e) { dlStop(j); j.cur = 0; }
+    }
+    j.state = 'queued'; j.error = null;
+    dlChanged();
+    dlPump();
+  }
+  function dlRetry(j) {
+    if (!j || (j.state !== 'failed' && j.state !== 'waiting' && j.state !== 'nospace')) return;
+    j.httpFails = 0; j.netFails = 0; j.bad = 0; j.nextTry = 0;
+    j.state = 'queued'; j.error = null;
+    dlChanged();
+    dlPump();
+  }
+  // apagar: o download em curso pára e o que já veio sai do disco; um concluído só sai da lista (o filme fica)
+  function dlDelete(j) {
+    if (!j) return;
+    dlStop(j);
+    dls = dls.filter(function (x) { return x !== j; });
+    if (j.state !== 'done') {
+      var clean = function (dir) {
+        for (var k = 0; k < dlNParts(j); k++) dlDel(dir, dlTmp(j, k));
+        dlDel(dir, dlJobFile(j));
+        setTimeout(readUsb, 1500);
+      };
+      if (dlDirs[j.id]) clean(dlDirs[j.id]); else if (usb) dlDir(j, clean, function () { });
+    }
+    delete dlDirs[j.id];
+    dlChanged();
+    dlPump();
+  }
+  function dlPauseAll() { dls.forEach(function (j) { if (j.state !== 'done' && j.state !== 'failed') dlPause(j); }); }
+  function dlResumeAll() { dls.forEach(function (j) { if (j.state === 'paused') dlResume(j); }); }
+  function dlClearDone() { dls = dls.filter(function (j) { return j.state !== 'done'; }); dlChanged(); }
+
+  // um link novo vindo do PC
+  function dlAdd(o) {
+    if (!o || !o.id || !o.url || dlFind(o.id)) return;
+    var j = {
+      id: String(o.id), url: String(o.url), title: String(o.title || o.file || 'Filme'), file: dlSafe(o.file || o.title || 'Filme'),
+      ext: String(o.ext || 'mkv').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mkv', container: o.container || o.ext,
+      size: +o.size || 0, dur: +o.dur || 0, folder: o.folder || null, folderName: o.folderName || null,
+      parts: o.parts && o.parts.length ? o.parts : null, added: Date.now(), state: 'queued', partsDone: 0, got: 0, cur: 0
+    };
+    dls.push(j);
+    pcLog('download novo ' + j.id + ': ' + j.title + ' (' + fmtSize(j.size) + (j.parts ? ', ' + j.parts.length + ' partes' : '') + ') → ' + (j.folderName || 'início'));
+    dlChanged();
+    dlPump();
+  }
+
+  function dlCommand(c) {
+    var j = c.id ? dlFind(c.id) : null;
+    switch (c.a) {
+      case 'add': dlAdd(c.job); break;
+      case 'pause': dlPause(j); break;
+      case 'resume': dlResume(j); break;
+      case 'retry': dlRetry(j); break;
+      case 'delete': dlDelete(j); break;
+      case 'pauseall': dlPauseAll(); break;
+      case 'resumeall': dlResumeAll(); break;
+      case 'clear': dlClearDone(); break;
+    }
+  }
+
+  // ---------- estado para o PC (e comandos de lá) ----------
+  var dlSyncing = false, dlSyncTimer = null, dlLastBody = '', dlLastSent = 0;
+  function dlSlim(j) {
+    var st = j.state, r = dlRun[j.id];
+    return { id: j.id, title: j.title, file: j.file, ext: j.ext, folder: j.folder, folderName: j.folderName, size: j.size,
+             total: dlTotal(j), got: dlGot(j), state: st, error: j.error || null, speed: st === 'active' ? Math.round(j.speed || 0) : 0,
+             parts: dlNParts(j), partsDone: j.partsDone || 0, added: j.added, doneAt: j.doneAt || null, final: j.final || null,
+             movieId: j.movieId || null, retryIn: j.nextTry && (st === 'waiting' || st === 'nospace') ? Math.max(0, Math.round((j.nextTry - Date.now()) / 1000)) : null,
+             nativePause: !!(r && r.paused) };
+  }
+  function dlSync() {
+    clearTimeout(dlSyncTimer);
+    var busy = dls.some(function (j) { return DL_ACTIVE[j.state]; });
+    var again = function () { dlSyncTimer = setTimeout(dlSync, busy ? 1000 : 3000); };
+    if (!online || dlSyncing) { again(); return; }
+    var body = JSON.stringify({ ack: dlAck, drive: usb ? usb.label : null, free: usb ? usb.free : null, jobs: dls.map(dlSlim) });
+    // sem mudanças: só de 3 em 3 s (o PC também recebe os comandos na resposta)
+    if (body === dlLastBody && Date.now() - dlLastSent < 3000) { again(); return; }
+    dlSyncing = true;
+    var x = new XMLHttpRequest(), fin = false;
+    var end = function () { if (fin) return; fin = true; dlSyncing = false; again(); };
+    x.open('POST', server + '/api/downloads', true);
+    x.timeout = 8000;
+    x.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
+    x.onload = function () {
+      if (x.status === 200) {
+        dlLastBody = body; dlLastSent = Date.now();
+        var d = null;
+        try { d = JSON.parse(x.responseText); } catch (e) { }
+        var max = dlAck;
+        ((d && d.cmds) || []).forEach(function (c) {
+          if (!(c.seq > dlAck)) return;
+          if (c.seq > max) max = c.seq;
+          try { dlCommand(c); } catch (e) { pcLog('download ' + c.a + ': ' + e.message); }
+        });
+        if (max !== dlAck) { dlAck = max; store.set('dlAck', dlAck); dlLastBody = ''; }
+      }
+      end();
+    };
+    x.onerror = x.ontimeout = end;
+    try { x.send(body); } catch (e) { end(); }
+  }
+
+  // um download que a app perdeu (reinstalada, outra TV) mas que deixou o estado no disco: volta à lista
+  function dlAdopt(f) {
+    f.readAsText(function (t) {
+      var j = null;
+      try { j = JSON.parse(t); } catch (e) { }
+      if (!j || !j.id || !j.url || dlFind(j.id) || j.state === 'done') return;
+      j.state = j.state === 'paused' ? 'paused' : 'queued'; j.cur = 0;
+      dls.push(j);
+      pcLog('download retomado a partir do disco: ' + j.title);
+      dlChanged();
+      dlPump();
+    }, function () { }, 'UTF-8');
+  }
+
+  // ao abrir a app: o que estava a descarregar (TV desligada, sem rede, app fechada) recomeça sozinho
+  function dlBoot() {
+    dls.forEach(function (j) {
+      if (j.dlId) { try { tizen.download.cancel(j.dlId); } catch (e) { } j.dlId = null; }
+      if (DL_ACTIVE[j.state] || j.state === 'waiting' || j.state === 'nospace') { j.state = 'queued'; j.nextTry = 0; }
+      j.cur = 0; j.speed = 0;
+    });
+    dlSaveNow();
+    setInterval(function () { dlPump(); if (view === 'downloads' && mode !== 'player') dlPaintSoon(); }, 2000);
+    dlSync();
+  }
+
+  // ---------- separadores Vídeos · Downloads ----------
+  var view = 'videos', tabsFocused = false;
+  function dlBusyCount() { var n = 0; dls.forEach(function (j) { if (j.state !== 'done' && j.state !== 'failed') n++; }); return n; }
+  function paintTabs() {
+    var n = dlBusyCount();
+    $('tabVideos').className = 'tab' + (view === 'videos' ? ' on' : '') + (tabsFocused && view === 'videos' ? ' focus' : '');
+    $('tabDl').className = 'tab' + (view === 'downloads' ? ' on' : '') + (tabsFocused && view === 'downloads' ? ' focus' : '');
+    $('tabDlN').textContent = n ? String(n) : '';
+    $('tabDlN').className = n ? 'tabn' : 'tabn hidden';
+  }
+  function setView(v) {
+    if (view === v) return;
+    view = v;
+    $('main').className = v === 'downloads' ? 'dl-mode' : '';
+    $('usbBox').style.display = '';
+    if (v === 'downloads') { dlFocus = { row: -1, col: 0 }; dlRender(); }
+    else render();
+    paintTabs();
+  }
+
+  // ---------- ecrã dos downloads ----------
+  var dlFocus = { row: -1, col: 0 }, dlPaintTimer = null;
+  var DL_TOOLBAR = [{ id: 'pauseall', text: 'Pausar todos' }, { id: 'resumeall', text: 'Retomar todos' }, { id: 'clear', text: 'Limpar concluídos' }];
+  function fmtSpeed(b) { return b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB/s' : Math.max(1, Math.round(b / 1024)) + ' KB/s'; }
+  function fmtEta(sec) {
+    if (!(sec > 0) || !isFinite(sec)) return '';
+    if (sec < 60) return 'falta menos de 1 min';
+    var m = Math.round(sec / 60);
+    return m < 60 ? 'faltam ' + m + ' min' : 'faltam ' + Math.floor(m / 60) + ' h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + ' min';
+  }
+  function dlWhere(j) { return j.folderName ? 'Pasta «' + j.folderName + '»' : 'Início'; }
+  // texto do estado, e "x de y · velocidade · tempo que falta"
+  function dlStateText(j) {
+    var part = j.parts && j.parts.length > 1 ? ' · parte ' + Math.min(j.parts.length, (j.partsDone || 0) + 1) + ' de ' + j.parts.length : '';
+    switch (j.state) {
+      case 'active': return { t: 'A descarregar' + part, c: '' };
+      case 'queued': return { t: 'Na fila', c: '' };
+      case 'paused': return { t: 'Em pausa', c: 'warn' };
+      case 'waiting': return { t: (j.error || 'À espera') + (j.nextTry ? ' · ' + Math.max(0, Math.round((j.nextTry - Date.now()) / 1000)) + ' s' : ''), c: 'warn' };
+      case 'nospace': return { t: j.error || 'Sem espaço no disco', c: 'err' };
+      case 'verifying': return { t: 'A verificar o filme…', c: '' };
+      case 'done': return { t: 'Concluído · ' + dlWhere(j), c: 'ok' };
+      case 'failed': return { t: 'Falhou: ' + (j.error || 'erro'), c: 'err' };
+    }
+    return { t: '', c: '' };
+  }
+  function dlNums(j) {
+    var tot = dlTotal(j), got = Math.min(tot, dlGot(j)), pct = tot ? Math.floor(got / tot * 100) : 0;
+    if (j.state === 'done') return fmtSize(tot);
+    var s = fmtSize(got) + ' de ' + fmtSize(tot) + ' · ' + pct + '%';
+    if (j.state === 'active' && j.speed > 0) s += ' · ' + fmtSpeed(j.speed) + ' · ' + fmtEta((tot - got) / j.speed);
+    return s;
+  }
+  function dlButtons(j) {
+    var b = [];
+    if (j.state === 'done') { b.push({ id: 'play', text: 'Ver' }); b.push({ id: 'remove', text: 'Tirar da lista' }); return b; }
+    if (j.state === 'paused') b.push({ id: 'resume', text: 'Retomar' });
+    else if (j.state === 'failed') b.push({ id: 'retry', text: 'Tentar outra vez' });
+    else if (j.state !== 'verifying') b.push({ id: 'pause', text: 'Pausar' });
+    if ((j.state === 'waiting' || j.state === 'nospace')) b.push({ id: 'retry', text: 'Tentar já' });
+    if (j.state !== 'verifying') b.push({ id: 'delete', text: 'Apagar', danger: true });
+    return b;
+  }
+  function dlRender() {
+    if (view !== 'downloads') return;
+    var html = '<div class="dlbar">';
+    DL_TOOLBAR.forEach(function (t, i) { html += '<div class="tbtn" id="dlt' + i + '"><span>' + esc(t.text) + '</span></div>'; });
+    html += '<div class="dlsum" id="dlSum"></div></div>';
+    if (!dls.length) {
+      html += '<div class="dlempty"><div class="empty-icon">⬇</div><h2>Sem downloads</h2>' +
+              '<p>No <b>mysamsung Manager</b> do PC, abre o separador <b>Downloads</b>, cola os links dos filmes e escolhe a pasta.<br>' +
+              'A TV descarrega-os para o disco USB — mesmo com o PC desligado — e cada filme aparece na pasta quando estiver completo.</p></div>';
+    }
+    html += '<div class="dllist" id="dlList">';
+    dls.forEach(function (j, i) {
+      var st = dlStateText(j), btns = dlButtons(j);
+      html += '<div class="dlrow' + (j.state === 'done' ? ' done' : '') + '" id="dlr' + i + '">' +
+        '<div class="dlicon">' + (j.state === 'done' ? '✓' : '⬇') + '</div>' +
+        '<div class="dlmain"><div class="dltitle">' + esc(j.title) + '</div>' +
+          '<div class="dlsub">' + esc(dlWhere(j) + ' · ' + j.file + '.' + j.ext) + (j.parts && j.parts.length > 1 ? '' : '') + '</div>' +
+          '<div class="dlstate ' + st.c + '" id="dls' + i + '">' + esc(st.t) + '</div>' +
+          (j.state !== 'done' ? '<div class="pbar"><div class="pfill" id="dlp' + i + '"></div></div>' : '') +
+          '<div class="dlnums" id="dln' + i + '">' + esc(dlNums(j)) + '</div></div>' +
+        '<div class="dlbtns">';
+      btns.forEach(function (b, c) { html += '<div class="tbtn' + (b.danger ? ' danger' : '') + '" id="dlb' + i + '_' + c + '"><span>' + esc(b.text) + '</span></div>'; });
+      html += '</div></div>';
+    });
+    html += '</div>';
+    $('dlView').innerHTML = html;
+    dlPaintRows();
+    dlHints();
+    dlPaintFocus();
+  }
+  function dlPaintSoon() {
+    if (dlPaintTimer || view !== 'downloads' || mode === 'player') return;
+    dlPaintTimer = setTimeout(function () { dlPaintTimer = null; dlPaintRows(); }, 400);
+  }
+  // só os números e as barras (o progresso muda muitas vezes por segundo)
+  function dlPaintRows() {
+    if (view !== 'downloads') return;
+    var speed = 0, act = 0;
+    for (var i = 0; i < dls.length; i++) {
+      var j = dls[i], p = $('dlp' + i), n = $('dln' + i), s = $('dls' + i);
+      if (!$('dlr' + i)) { dlRender(); return; }
+      var tot = dlTotal(j);
+      if (p) p.style.width = (tot ? Math.min(100, dlGot(j) / tot * 100) : 0).toFixed(1) + '%';
+      if (n) n.textContent = dlNums(j);
+      if (s) { var st = dlStateText(j); s.textContent = st.t; s.className = 'dlstate ' + st.c; }
+      if (j.state === 'active') { act++; speed += j.speed || 0; }
+    }
+    if ($('dlr' + dls.length)) { dlRender(); return; }
+    var sum = $('dlSum');
+    if (sum) sum.textContent = (act ? act + ' a descarregar · ' + fmtSpeed(speed) + ' · ' : '') + (usb && usb.total ? 'disco: ' + fmtSize(usb.free) + ' livres' : usb ? '' : 'sem disco USB');
+  }
+  function dlHints() {
+    $('hints').innerHTML = '<span><b>OK</b> escolher</span><span><b class="red">●</b> apagar</span><span><b>▶</b> pausar / retomar</span><span><b>Voltar</b> vídeos</span>';
+  }
+  function dlPaintFocus() {
+    var els = document.querySelectorAll('#dlView .tbtn, #dlView .dlrow');
+    for (var i = 0; i < els.length; i++) els[i].classList.remove('focus');
+    if (tabsFocused) return;
+    if (dlFocus.row >= dls.length) dlFocus.row = dls.length - 1;
+    if (dlFocus.row < 0) {
+      dlFocus.row = -1;
+      dlFocus.col = Math.min(dlFocus.col, DL_TOOLBAR.length - 1);
+      var t = $('dlt' + dlFocus.col); if (t) t.classList.add('focus');
+      $('dlList') && ($('dlList').style.transform = 'translateY(0px)');
+      return;
+    }
+    var btns = dlButtons(dls[dlFocus.row]);
+    dlFocus.col = Math.max(0, Math.min(dlFocus.col, btns.length - 1));
+    var r = $('dlr' + dlFocus.row), b = $('dlb' + dlFocus.row + '_' + dlFocus.col);
+    if (r) r.classList.add('focus');
+    if (b) b.classList.add('focus');
+    // a linha com o foco fica à vista
+    var list = $('dlList');
+    if (r && list) { var rowH = r.offsetHeight + 14, vis = Math.max(1, Math.floor(700 / rowH)); list.style.transform = 'translateY(' + (-Math.max(0, dlFocus.row - vis + 1) * rowH) + 'px)'; }
+  }
+  function dlDo(j, id) {
+    if (!j) return;
+    if (id === 'pause') dlPause(j);
+    else if (id === 'resume') dlResume(j);
+    else if (id === 'retry') dlRetry(j);
+    else if (id === 'remove') dlDelete(j);
+    else if (id === 'play') {
+      var l = j.movieId && itemById(j.movieId);
+      if (!l) { toast('O filme ainda não aparece no disco — espera uns segundos.'); scanDisks(); return; }
+      var f = l.disk && folderIdOf(l.id), fo = f && folderById(f);
+      if (fo && isLocked(fo)) { verifyPin(fo, function () { openLink(l); }); return; }
+      openLink(l);
+    }
+    else if (id === 'delete') {
+      askConfirm('Apagar este download?', j.title + ' — o download pára e o que já foi descarregado (' + fmtSize(dlGot(j)) + ') é apagado do disco.', 'Apagar', function () {
+        dlDelete(j);
+        toast('Download apagado: ' + j.title);
+      });
+    }
+  }
+  function dlToolbar(id) {
+    if (id === 'pauseall') { dlPauseAll(); toast('Downloads em pausa.'); }
+    else if (id === 'resumeall') { dlResumeAll(); toast('Downloads retomados.'); }
+    else if (id === 'clear') { var n = dls.filter(function (j) { return j.state === 'done'; }).length; dlClearDone(); toast(n ? 'Lista limpa (os filmes ficam no disco).' : 'Não há downloads concluídos.'); }
+  }
+  function dlKey(k) {
+    var f = dlFocus;
+    if (k === KEY.UP) { if (f.row >= 0) f.row--; else { tabsFocused = true; paintTabs(); } }
+    else if (k === KEY.DOWN) { if (f.row < dls.length - 1) { f.row++; if (f.row === 0) f.col = 0; } }
+    else if (k === KEY.LEFT) { if (f.col > 0) f.col--; }
+    else if (k === KEY.RIGHT) { var max = f.row < 0 ? DL_TOOLBAR.length - 1 : dlButtons(dls[f.row]).length - 1; if (f.col < max) f.col++; }
+    else if (k === KEY.ENTER) {
+      if (f.row < 0) dlToolbar(DL_TOOLBAR[f.col].id);
+      else { var b = dlButtons(dls[f.row])[f.col]; if (b) dlDo(dls[f.row], b.id); }
+      return;
+    }
+    else if (k === KEY.RED) { if (f.row >= 0 && dls[f.row].state !== 'verifying') dlDo(dls[f.row], dls[f.row].state === 'done' ? 'remove' : 'delete'); return; }
+    else if (k === KEY.PLAY || k === KEY.PLAYPAUSE || k === KEY.PAUSE) {
+      var j = f.row >= 0 && dls[f.row];
+      if (j) dlDo(j, j.state === 'paused' ? 'resume' : j.state === 'failed' ? 'retry' : 'pause');
+      return;
+    }
+    else if (k === KEY.BACK) { setView('videos'); return; }
+    dlPaintFocus();
+  }
+  function tabsKey(k) {
+    if (k === KEY.LEFT && view !== 'videos') setView('videos');
+    else if (k === KEY.RIGHT && view !== 'downloads') setView('downloads');
+    else if (k === KEY.DOWN || k === KEY.ENTER) { tabsFocused = false; paintTabs(); if (view === 'downloads') { dlFocus.row = -1; dlPaintFocus(); } else { focus.part = 'bar'; paintFocus(); } return; }
+    else if (k === KEY.BACK) { if (view === 'downloads') setView('videos'); else { try { tizen.application.getCurrentApplication().exit(); } catch (x) { } } return; }
+    paintTabs();
+    if (view === 'downloads') dlPaintFocus(); else paintFocus();
+  }
+
   // ---------- estado de cada tile ----------
   // { text, progress (0–1 ou null), playable, cls }
   function tileState(l) {
@@ -1437,7 +2180,7 @@
       ? 'No início, seleciona vídeos (<b>amarelo</b> ou ☐ no cartão) e escolhe <b>Mover para pasta</b>.'
       : 'Abre o <b>mysamsung Manager</b> no PC, cola o link de um vídeo (.mp4, .mkv…) e carrega em <b>Enviar para a TV</b>.<br>O vídeo fica no armazenamento USB da TV e vê-se sem o PC.<br>Ou liga à TV um disco com os filmes numa pasta <b>Movies</b>.';
     $('empty').className = items.length ? 'empty hidden' : 'empty';
-    $('hints').innerHTML = '<span><b>OK</b> ' + (f ? 'ver' : 'ver / abrir') + '</span><span><b class="yellow">●</b> selecionar</span>' +
+    if (view === 'videos') $('hints').innerHTML = '<span><b>OK</b> ' + (f ? 'ver' : 'ver / abrir') + '</span><span><b class="yellow">●</b> selecionar</span>' +
       (f ? '<span><b class="green">●</b> remover da pasta</span>' : '') + '<span><b>▶</b> loop dos selecionados</span><span><b class="red">●</b> apagar</span><span><b>Voltar</b> ' + (f ? 'sair da pasta' : 'sair') + '</span>';
     renderBar();
     pumpDurations();
@@ -1487,6 +2230,7 @@
   function paintFocus() {
     var els = document.querySelectorAll('.tile, .del, .sel, .out, .tbtn');
     for (var i = 0; i < els.length; i++) els[i].classList.remove('focus');
+    if (tabsFocused || view !== 'videos') return;
     if (focus.part === 'bar' || !shown.length) {
       if (!shown.length) focus.part = 'bar';
       var b = $('b' + (focus.bar || 0));
@@ -1521,6 +2265,7 @@
       if (key === KEY.LEFT && focus.bar > 0) focus.bar--;
       else if (key === KEY.RIGHT && focus.bar < barList.length - 1) focus.bar++;
       else if (key === KEY.DOWN && shown.length) { focus.part = 'tile'; if (focus.index >= COLS) focus.index = 0; }
+      else if (key === KEY.UP) { tabsFocused = true; paintTabs(); }
       paintFocus();
       return;
     }
@@ -1634,7 +2379,8 @@
   // filme da pasta Movies: apaga o ficheiro (e as legendas .srt dele) do disco
   function deleteDiskMovie(l) {
     var path = l.path, dirPath = path.slice(0, path.lastIndexOf('/'));
-    var victims = [path].concat((l.subs || []).map(function (o) { return o.path; }).filter(function (p) { return p && p.indexOf(dirPath + '/') === 0; }));
+    // filme em partes: todas as partes e o ficheiro que as junta
+    var victims = (l.partPaths || [path]).concat((l.subs || []).map(function (o) { return o.path; }).filter(function (p) { return p && p.indexOf(dirPath + '/') === 0; }));
     if (Player.isOpen() && Player.currentId() === l.id) Player.close();
     try {
       tizen.filesystem.resolve(dirPath, function (dir) {
@@ -2124,6 +2870,9 @@
     if (mode === 'pin') { pinKey(k); e.preventDefault(); return; }
     if (mode === 'menu') { menuKey(k); e.preventDefault(); return; }
     if (mode === 'name') { nameKey(e); return; }
+    // separadores Vídeos · Downloads (por cima de tudo) e o ecrã dos downloads
+    if (tabsFocused) { tabsKey(k); e.preventDefault(); return; }
+    if (view === 'downloads') { dlKey(k); e.preventDefault(); return; }
     var it = shown[focus.index];
     if (k === KEY.LEFT || k === KEY.RIGHT || k === KEY.UP || k === KEY.DOWN) moveFocus(k);
     else if (k === KEY.ENTER) {
@@ -2160,7 +2909,18 @@
         if (id === 'confirmYes') { closeConfirm(true); return; }
         if (id === 'confirmNo') { closeConfirm(false); return; }
       }
-      if (mode === 'grid') {
+      if (mode === 'grid' && (id === 'tabVideos' || id === 'tabDl')) { tabsFocused = false; setView(id === 'tabDl' ? 'downloads' : 'videos'); return; }
+      if (mode === 'grid' && view === 'downloads') {
+        var mt = /^dlt(\d+)$/.exec(id), mb = /^dlb(\d+)_(\d+)$/.exec(id);
+        if (mt) { dlFocus = { row: -1, col: +mt[1] }; dlPaintFocus(); dlToolbar(DL_TOOLBAR[+mt[1]].id); return; }
+        if (mb) {
+          var jr = dls[+mb[1]], bb = jr && dlButtons(jr)[+mb[2]];
+          dlFocus = { row: +mb[1], col: +mb[2] }; dlPaintFocus();
+          if (bb) dlDo(jr, bb.id);
+          return;
+        }
+      }
+      if (mode === 'grid' && view === 'videos') {
         if (/^b\d+$/.test(id)) { focus.part = 'bar'; focus.bar = +id.slice(1); paintFocus(); barAction(barList[focus.bar].id); return; }
         if (/^o\d+$/.test(id)) { focus.index = +id.slice(1); removeFromFolder(shown[focus.index]); return; }
         if (/^c\d+$/.test(id)) { focus.index = +id.slice(1); focus.part = 'sel'; toggleSel(shown[focus.index]); return; }
@@ -2207,6 +2967,8 @@
   store.set('files', files);
 
   readLaunchData();
+  dlBoot();
+  paintTabs();
   lib = normLib(store.get(store.get('lastLibKey', 'lib:'), null)); // pastas da última pen, até a pen ser lida
   render();
   setOnline(false);

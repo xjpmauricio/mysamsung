@@ -15,6 +15,11 @@
         <p id="subtitle">Vídeos no armazenamento USB da TV</p>
       </div>
     </div>
+    <!-- separadores: os vídeos · os downloads (links enviados do PC que a TV descarrega) -->
+    <div id="tabs" class="tabs">
+      <div id="tabVideos" class="tab on">Vídeos</div>
+      <div id="tabDl" class="tab">Downloads<span id="tabDlN" class="tabn hidden"></span></div>
+    </div>
     <div class="right">
       <div id="status" class="status"><span class="dot"></span><span id="statusText">A ligar ao PC…</span></div>
     </div>
@@ -24,6 +29,8 @@
     <!-- barra de ações: nova pasta / voltar, opções da pasta, selecionar todos, loop, mover -->
     <div id="bar" class="bar"></div>
     <div id="grid" class="grid"></div>
+    <!-- separador Downloads -->
+    <div id="dlView" class="dlview"></div>
     <div id="empty" class="empty hidden">
       <div class="empty-icon">▶</div>
       <h2 id="emptyTitle">Ainda não há vídeos</h2>

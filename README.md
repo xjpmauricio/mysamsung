@@ -41,6 +41,18 @@ App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os
   Legendas e áudio escolhidos pela língua preferida (a última escolhida; legendas em português por omissão) e lembrados por vídeo.
   Comando: OK pausa, ◀ ▶ 10 s (acelera se ficar carregada), ⏪ ⏩ 30 s, verde = áudio, amarelo = legendas, azul = rácio,
   vermelho = do início, Voltar sai. Continua onde parou ("Continuar em mm:ss" / "Ver do início").
+- Separadores **Vídeos · Downloads** no topo (▲ a partir da barra). Os links mandados pelo separador *Downloads* do
+  Manager são descarregados **pela TV** (`tizen.download`, 2 ao mesmo tempo) para `Movies/<pasta>` no disco USB, com tudo
+  o que está a meio nessa pasta (`Filme.mkv.download`, `Filme.mysamsung-download.json`). Retomam sozinhos depois de a TV
+  desligar ou de faltar a rede (a parte em curso recomeça); sem espaço, o download pára e avisa.
+  O filme só aparece na pasta no fim, depois de verificado (tamanho, cabeçalho MKV/MP4 e duração).
+  No ecrã Downloads (sem pôr links): barra, tamanho, %, velocidade, tempo que falta; OK nos botões, ▶ pausa/retoma,
+  vermelho apaga (com confirmação), Voltar regressa aos vídeos. O estado e os comandos sincronizam com o PC
+  (`POST /api/downloads`).
+- MKV com mais de 2 GB descarregados pela TV: cada parte é um bocado do link (pedido com Range) a que a TV escreve por
+  cima um cabeçalho novo e junta o índice; as partes (`Filme.pt01.mkv`…) e `Filme.mysamsung-parts.json` aparecem como um
+  só filme (um cartão, o mesmo leitor, legendas `Filme.pt.srt`; apagar apaga todas as partes). Os tempos dentro de cada
+  parte são os do filme, e as legendas e o áudio escolhidos mantêm-se ao passar de parte.
 - Apagar (⬇ ou vermelho, com confirmação) tira o vídeo da pen e do PC.
 - O endereço do PC é gravado na app pelo `Instalar.ps1` (`config.js`).
 - `app/config.xml`: nome `mysamsung`, ID `MySmsngTv1.mysamsung`, perfil `tv-samsung`

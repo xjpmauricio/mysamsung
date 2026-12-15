@@ -261,45 +261,82 @@
   // Vídeo em partes (a TV não grava ficheiros com mais de 2 GB): um motor por cima do outro que faz das partes
   // um só filme — tempo, duração e saltos contam o filme todo; no fim de uma parte abre a seguinte.
   // parts: [{ path, uri, start, dur }]
+  // Dois tipos de partes:
+  //  • as do PC (ffmpeg, tempos de cada parte começam em 0);
+  //  • as dos downloads feitos pela TV (abs: true): cada parte é um bocado do MKV original, com os tempos do filme
+  //    (a parte 3 começa, por exemplo, aos 1:12:00). Não se sabe à partida se o AVPlay conta esses tempos a partir
+  //    do 0 do filme ou do início da parte: a 1.ª vez que abre uma parte destas mede e fica a saber (timeMode).
+  // Para quem vê, é sempre um só filme: uma barra de tempo, saltos por cima das partes, e na passagem natural de uma
+  // parte para a seguinte não aparece o "a carregar" (fica a última imagem até a seguinte começar).
+  var timeMode = store.get('partsTimeMode', null); // 'abs' | 'rel' | null (ainda não medido)
   function PartsEngine(Inner, ev, parts, pick) {
-    var cur = 0, switching = null, readyOnce = false, total = 0, self = this;
+    var cur = 0, switching = null, readyOnce = false, total = 0, self = this, quietUntil = 0;
     parts.forEach(function (x) { total = Math.max(total, x.start + x.dur); });
+    // tempo da parte k que o AVPlay usa para o instante "sec do filme"
+    function base(k) { return parts[k].abs && timeMode === 'abs' ? 0 : parts[k].start; }
     var inner = new Inner({
       ready: function () {
-        var sw = switching; switching = null;
+        var sw = switching;
+        if (sw && sw.measure) { measure(sw); return; }
+        switching = null; quietUntil = 0;
         if (!readyOnce) { readyOnce = true; ev.ready(); }
         else ev.partReady && ev.partReady();
         if (sw && sw.done) sw.done();
       },
-      buffering: ev.buffering,
+      buffering: function (on) { if (on && Date.now() < quietUntil) return; ev.buffering(on); },
       subtitle: function (t, d) { if (ev.subtitle) ev.subtitle(t, d); },
       ended: function () {
-        if (cur < parts.length - 1) { log('leitor: parte ' + (cur + 2) + ' de ' + parts.length); openPart(cur + 1, 0, null); }
+        if (cur < parts.length - 1) { log('leitor: parte ' + (cur + 2) + ' de ' + parts.length); openPart(cur + 1, 0, null, true); }
         else ev.ended();
       },
       error: ev.error
     });
+    // 1.ª parte "abs" com o modo por saber: abriu no início da parte; vê o tempo que o AVPlay diz e decide
+    function measure(sw) {
+      var k = cur, tries = 0;
+      (function look() {
+        var t = inner.time();
+        if (t <= 0 && tries++ < 25) { setTimeout(look, 80); return; }
+        timeMode = t > parts[k].start * 0.5 ? 'abs' : 'rel';
+        store.set('partsTimeMode', timeMode);
+        log('leitor: partes de download — tempos ' + (timeMode === 'abs' ? 'do filme' : 'da parte') + ' (AVPlay disse ' + t.toFixed(1) + ' s no início da parte ' + (k + 1) + ')');
+        sw.measure = false;
+        var finish = function () {
+          if (switching !== sw) return; // entretanto pediu-se outro sítio
+          switching = null; quietUntil = 0;
+          if (!readyOnce) { readyOnce = true; ev.ready(); } else ev.partReady && ev.partReady();
+          if (sw.done) sw.done();
+        };
+        // agora já se sabe como o AVPlay conta o tempo: salta para onde se queria
+        if (sw.target - parts[k].start > 0.5) inner.seek(sw.target - base(k), finish);
+        else finish();
+      })();
+    }
     function partAt(sec) {
       for (var i = parts.length - 1; i > 0; i--) if (sec >= parts[i].start - 0.05) return i;
       return 0;
     }
-    function openPart(k, offset, done) {
+    // natural: passagem no fim de uma parte (sem "a carregar" durante ~2 s)
+    function openPart(k, offset, done, natural) {
       cur = k;
-      switching = { target: parts[k].start + offset, done: done };
-      ev.buffering(true);
-      inner.open(pick(parts[k]), offset);
+      var unknown = parts[k].abs && !timeMode && parts[k].start > 0;
+      switching = { target: parts[k].start + offset, done: done, measure: unknown };
+      quietUntil = natural ? Date.now() + 2000 : 0;
+      if (!natural) ev.buffering(true);
+      // modo por saber: abre no início da parte (sem salto), mede, e só depois salta para onde se quer
+      inner.open(pick(parts[k]), unknown ? 0 : offset + parts[k].start - base(k));
     }
     this.name = inner.name + ' · ' + parts.length + ' partes';
     this.open = function (path, start) { var k = partAt(start || 0); openPart(k, Math.max(0, (start || 0) - parts[k].start), null); };
     this.play = function () { inner.play(); };
     this.pause = function () { inner.pause(); };
     this.paused = function () { return inner.paused(); };
-    this.time = function () { return switching ? switching.target : parts[cur].start + inner.time(); };
+    this.time = function () { return switching ? switching.target : base(cur) + inner.time(); };
     this.duration = function () { return total; };
     this.seek = function (sec, done) {
       sec = Math.max(0, Math.min(sec, total - 1));
       var k = partAt(sec);
-      if (k === cur && !switching) inner.seek(sec - parts[k].start, done);
+      if (k === cur && !switching) inner.seek(sec - base(k), done);
       else openPart(k, sec - parts[k].start, done);
     };
     this.audioTracks = function () { return inner.audioTracks(); };
@@ -502,6 +539,10 @@
         if (!P) return;
         $('spinner').className = 'spinner hidden';
         applyAudio(true);
+        // legendas de dentro do ficheiro: a parte nova tem as mesmas faixas (mesmo cabeçalho) — volta a escolher a mesma
+        // (as .srt não precisam: seguem o tempo do filme inteiro)
+        if (P.sub && P.sub.engine) eng.setText(P.sub.engine); else eng.setText(null);
+        P.engineText = null;
         applyAspect();
         updatePlayIcon();
       },

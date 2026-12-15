@@ -274,3 +274,43 @@ body.in-player header, body.in-player main, body.in-player footer, body.in-playe
 .tile.playlist .thumb { background: linear-gradient(135deg, #12304A, #2A1E4F); }
 .tile.playlist .ficon { color: #00C2FF; }
 .mitem.check { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- separadores Vídeos · Downloads ---------- */
+.tabs { display: flex; padding: 6px; border-radius: 22px; background: #131722; border: 1px solid #232A3B; }
+.tab { position: relative; padding: 14px 34px; border-radius: 16px; font-size: 24px; font-weight: 600; color: #8A93A6; border: 2px solid transparent; }
+.tab.on { color: #E9ECF3; background: #242A3D; }
+.tab.focus { border-color: #7C5CFF; box-shadow: 0 0 22px rgba(124,92,255,0.45); transform: scale(1.05); }
+.tabn { display: inline-block; min-width: 30px; margin-left: 12px; padding: 1px 9px; border-radius: 14px; background: linear-gradient(135deg, #7C5CFF, #00C2FF); color: #fff; font-size: 18px; text-align: center; }
+
+main .dlview { display: none; }
+main.dl-mode .dlview { display: block; }
+main.dl-mode #bar, main.dl-mode #grid, main.dl-mode #empty { display: none; }
+
+/* ---------- ecrã dos downloads ---------- */
+/* caixa 24 px mais larga que o conteúdo: o botão/linha com foco cresce e tem sombra, e não pode ficar cortado */
+.dlview { position: absolute; left: 72px; right: 72px; top: 0; bottom: 0; overflow: hidden; }
+.dlbar { display: flex; align-items: center; height: 80px; padding: 0 24px; }
+.dlbar .tbtn { margin-right: 16px; padding: 0 26px; }
+.dlsum { margin-left: auto; font-size: 22px; color: #8A93A6; }
+.dllist { position: absolute; left: 24px; right: 24px; top: 104px; transition: transform 0.25s ease; }
+.dlrow { display: flex; align-items: center; padding: 22px 28px; margin-bottom: 14px; border-radius: 20px; background: #131722; border: 2px solid #232A3B; }
+.dlrow.focus { border-color: #7C5CFF; box-shadow: 0 10px 30px rgba(124,92,255,0.3); }
+.dlrow.done { opacity: 0.85; }
+.dlicon { width: 64px; height: 64px; flex-shrink: 0; border-radius: 18px; background: #1B2030; color: #00C2FF; font-size: 30px; line-height: 64px; text-align: center; margin-right: 26px; }
+.dlrow.done .dlicon { color: #22C55E; }
+.dlmain { flex: 1; min-width: 0; }
+.dltitle { font-size: 26px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dlsub { margin-top: 4px; font-size: 18px; color: #8A93A6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dlstate { margin-top: 10px; font-size: 20px; color: #B0B7C6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dlstate.ok { color: #22C55E; }
+.dlstate.warn { color: #F59E0B; }
+.dlstate.err { color: #FF8A8A; }
+.dlrow .pbar { position: relative; margin-top: 10px; height: 8px; border-radius: 4px; background: #242A3D; overflow: hidden; }
+.dlrow .pfill { position: static; height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, #7C5CFF, #00C2FF); }
+.dlnums { margin-top: 8px; font-size: 19px; color: #8A93A6; }
+.dlbtns { display: flex; margin-left: 30px; flex-shrink: 0; }
+.dlbtns .tbtn { margin-left: 14px; padding: 0 26px; }
+.tbtn.danger.focus { border-color: #EF4444; background: rgba(239,68,68,0.22); }
+.dlempty { position: absolute; left: 24px; right: 24px; top: 160px; text-align: center; }
+.dlempty h2 { margin: 30px 0 10px; font-size: 38px; }
+.dlempty p { margin: 0; font-size: 25px; line-height: 38px; color: #8A93A6; }
