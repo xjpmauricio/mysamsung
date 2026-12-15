@@ -1270,7 +1270,7 @@
   var DL_ACTIVE = { active: 1, verifying: 1 };
   function dlFind(id) { for (var i = 0; i < dls.length; i++) if (dls[i].id === id) return dls[i]; return null; }
   function dlSaveNow() { store.set('dls', dls); }
-  function dlTotal(j) { if (!j.parts) return j.size; var t = 0; j.parts.forEach(function (p) { t += p.to - p.from + 1; }); return t; }
+  function dlTotal(j) { if (j.where === 'pc') return j.total || j.size; if (!j.parts) return j.size; var t = 0; j.parts.forEach(function (p) { t += p.to - p.from + 1; }); return t; }
   function dlGot(j) { return (j.got || 0) + (j.cur || 0); }
   function dlRemaining(j) { return Math.max(0, dlTotal(j) - dlGot(j)); }
   function dlNParts(j) { return j.parts ? j.parts.length : 1; }
@@ -1529,7 +1529,9 @@
       }
       for (var t = 2; ; t++) {
         finalNames = names(stem);
-        var clash = finalNames.some(function (x) { return taken[x.toLowerCase()]; }) || (j.parts && taken[(stem + '.' + j.ext).toLowerCase()]);
+        // também não pode ter o nome de um filme já lá (inteiro ou em partes: o nome do filme em partes é Filme.ext)
+        var clash = finalNames.some(function (x) { return taken[x.toLowerCase()]; }) || (j.parts && taken[(stem + '.' + j.ext).toLowerCase()]) ||
+                    taken[(stem + '.mysamsung-parts.json').toLowerCase()];
         if (!clash) break;
         stem = j.file + ' (' + t + ')';
       }
@@ -1677,7 +1679,7 @@
       id: String(o.id), url: String(o.url), title: String(o.title || o.file || 'Filme'), file: dlSafe(o.file || o.title || 'Filme'),
       ext: String(o.ext || 'mkv').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mkv', container: o.container || o.ext,
       size: +o.size || 0, dur: +o.dur || 0, folder: o.folder || null, folderName: o.folderName || null,
-      parts: o.parts && o.parts.length ? o.parts : null, added: Date.now(), state: 'queued', partsDone: 0, got: 0, cur: 0
+      parts: o.parts && o.parts.length ? o.parts : null, origin: o.origin || null, added: Date.now(), state: 'queued', partsDone: 0, got: 0, cur: 0
     };
     dls.push(j);
     pcLog('download novo ' + j.id + ': ' + j.title + ' (' + fmtSize(j.size) + (j.parts ? ', ' + j.parts.length + ' partes' : '') + ') → ' + (j.folderName || 'início'));
@@ -1706,20 +1708,26 @@
     return { id: j.id, title: j.title, file: j.file, ext: j.ext, folder: j.folder, folderName: j.folderName, size: j.size,
              total: dlTotal(j), got: dlGot(j), state: st, error: j.error || null, speed: st === 'active' ? Math.round(j.speed || 0) : 0,
              parts: dlNParts(j), partsDone: j.partsDone || 0, added: j.added, doneAt: j.doneAt || null, final: j.final || null,
-             movieId: j.movieId || null, retryIn: j.nextTry && (st === 'waiting' || st === 'nospace') ? Math.max(0, Math.round((j.nextTry - Date.now()) / 1000)) : null,
+             movieId: j.movieId || null, origin: j.origin || null, retryIn: j.nextTry && (st === 'waiting' || st === 'nospace') ? Math.max(0, Math.round((j.nextTry - Date.now()) / 1000)) : null,
              nativePause: !!(r && r.paused) };
   }
   function dlSync() {
     clearTimeout(dlSyncTimer);
-    var busy = dls.some(function (j) { return DL_ACTIVE[j.state]; });
+    var busy = dls.some(function (j) { return DL_ACTIVE[j.state]; }) || dlPc.some(function (j) { return j.state === 'active'; });
     var again = function () { dlSyncTimer = setTimeout(dlSync, busy ? 1000 : 3000); };
     if (!online || dlSyncing) { again(); return; }
-    var body = JSON.stringify({ ack: dlAck, drive: usb ? usb.label : null, free: usb ? usb.free : null, jobs: dls.map(dlSlim) });
+    var sentPc = dlPcQueue.slice();
+    var body = JSON.stringify({ ack: dlAck, drive: usb ? usb.label : null, free: usb ? usb.free : null, jobs: dls.map(dlSlim), pcCmds: sentPc });
     // sem mudanças: só de 3 em 3 s (o PC também recebe os comandos na resposta)
     if (body === dlLastBody && Date.now() - dlLastSent < 3000) { again(); return; }
     dlSyncing = true;
     var x = new XMLHttpRequest(), fin = false;
-    var end = function () { if (fin) return; fin = true; dlSyncing = false; again(); };
+    var end = function () {
+      if (fin) return; fin = true; dlSyncing = false;
+      // sem resposta do PC há 15 s: os downloads do PC ficam com o último estado conhecido
+      if (Date.now() - dlPcLastOk > 15000 && !dlPcStale && dlPc.length) { dlPcStale = true; dlPaintSoon(); paintTabs(); }
+      again();
+    };
     x.open('POST', server + '/api/downloads', true);
     x.timeout = 8000;
     x.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
@@ -1729,6 +1737,11 @@
         var d = null;
         try { d = JSON.parse(x.responseText); } catch (e) { }
         var max = dlAck;
+        // downloads feitos pelo PC: o estado vem do PC; os botões carregados aqui já foram entregues
+        dlPcQueue.splice(0, sentPc.length);
+        dlPcLastOk = Date.now(); dlPcStale = false;
+        var pcNew = (d && d.pc) || [];
+        if (JSON.stringify(pcNew) !== JSON.stringify(dlPc)) { dlPc = pcNew; if (dlPcQueue.length) dlPcOptimistic(); dlPaintSoon(); paintTabs(); }
         ((d && d.cmds) || []).forEach(function (c) {
           if (!(c.seq > dlAck)) return;
           if (c.seq > max) max = c.seq;
@@ -1770,7 +1783,32 @@
 
   // ---------- separadores Vídeos · Downloads ----------
   var view = 'videos', tabsFocused = false;
-  function dlBusyCount() { var n = 0; dls.forEach(function (j) { if (j.state !== 'done' && j.state !== 'failed') n++; }); return n; }
+  // downloads feitos pelo PC (o PC manda-os na resposta ao /api/downloads; os botões daqui vão em pcCmds)
+  var dlPc = [], dlPcStale = false, dlPcQueue = [], dlPcLastOk = 0, dlItems = [];
+  function dlRows() {
+    var ids = {};
+    dls.forEach(function (j) { ids[j.id] = 1; });
+    return dls.concat(dlPc.filter(function (p) { return !ids[p.id]; }));
+  }
+  // aplica já cá os botões ainda não entregues ao PC (para o ecrã não voltar atrás)
+  function dlPcOptimistic() {
+    dlPcQueue.forEach(function (c) {
+      dlPc = dlPc.filter(function (j) { return !(c.a === 'delete' && j.id === c.id); });
+      dlPc.forEach(function (j) {
+        if (c.id && j.id !== c.id) return;
+        if ((c.a === 'pause' || c.a === 'pauseall') && /^(queued|active|waiting|nospace)$/.test(j.state)) { j.state = 'paused'; j.speed = 0; }
+        else if ((c.a === 'resume' || c.a === 'resumeall') && j.state === 'paused') j.state = 'queued';
+        else if (c.a === 'retry' && /^(failed|waiting|nospace)$/.test(j.state)) { j.state = 'queued'; j.error = null; }
+      });
+    });
+  }
+  function dlPcCmd(a, id) {
+    dlPcQueue.push(id ? { a: a, id: id } : { a: a });
+    dlPcOptimistic();
+    dlRender(); paintTabs();
+    clearTimeout(dlSyncTimer); dlSyncTimer = setTimeout(dlSync, 60);
+  }
+  function dlBusyCount() { var n = 0; dlRows().forEach(function (j) { if (j.state !== 'done' && j.state !== 'failed') n++; }); return n; }
   function paintTabs() {
     var n = dlBusyCount();
     $('tabVideos').className = 'tab' + (view === 'videos' ? ' on' : '') + (tabsFocused && view === 'videos' ? ' focus' : '');
@@ -1801,9 +1839,23 @@
   function dlWhere(j) { return j.folderName ? 'Pasta «' + j.folderName + '»' : 'Início'; }
   // texto do estado, e "x de y · velocidade · tempo que falta"
   function dlStateText(j) {
+    if (j.where === 'pc') {
+      if (dlPcStale && /^(queued|active|waiting|verifying|ready)$/.test(j.state)) return { t: 'PC desligado ou Manager fechado — continua quando o Manager abrir', c: 'warn' };
+      switch (j.state) {
+        case 'active': return { t: 'A descarregar no PC', c: '' };
+        case 'queued': return { t: 'Na fila do PC', c: '' };
+        case 'paused': return { t: 'Em pausa (no PC)', c: 'warn' };
+        case 'waiting': return { t: (j.error || 'À espera') + (j.retryIn ? ' · ' + j.retryIn + ' s' : ''), c: 'warn' };
+        case 'nospace': return { t: j.error || 'Sem espaço no disco do PC', c: 'err' };
+        case 'verifying': return { t: 'A verificar o filme no PC…', c: '' };
+        case 'ready': return { t: j.error || 'Descarregado no PC — a passar para a TV', c: '' };
+        case 'failed': return { t: 'Falhou: ' + (j.error || 'erro'), c: 'err' };
+      }
+      return { t: j.state, c: '' };
+    }
     var part = j.parts && j.parts.length > 1 ? ' · parte ' + Math.min(j.parts.length, (j.partsDone || 0) + 1) + ' de ' + j.parts.length : '';
     switch (j.state) {
-      case 'active': return { t: 'A descarregar' + part, c: '' };
+      case 'active': return { t: (j.origin === 'pc' ? 'A copiar do PC' : 'A descarregar') + part, c: '' };
       case 'queued': return { t: 'Na fila', c: '' };
       case 'paused': return { t: 'Em pausa', c: 'warn' };
       case 'waiting': return { t: (j.error || 'À espera') + (j.nextTry ? ' · ' + Math.max(0, Math.round((j.nextTry - Date.now()) / 1000)) + ' s' : ''), c: 'warn' };
@@ -1818,11 +1870,12 @@
     var tot = dlTotal(j), got = Math.min(tot, dlGot(j)), pct = tot ? Math.floor(got / tot * 100) : 0;
     if (j.state === 'done') return fmtSize(tot);
     var s = fmtSize(got) + ' de ' + fmtSize(tot) + ' · ' + pct + '%';
-    if (j.state === 'active' && j.speed > 0) s += ' · ' + fmtSpeed(j.speed) + ' · ' + fmtEta((tot - got) / j.speed);
+    if (j.state === 'active' && j.speed > 0 && !(j.where === 'pc' && dlPcStale)) s += ' · ' + fmtSpeed(j.speed) + ' · ' + fmtEta((tot - got) / j.speed);
     return s;
   }
   function dlButtons(j) {
     var b = [];
+    if (j.where === 'pc' && /^(verifying|ready)$/.test(j.state)) return b;
     if (j.state === 'done') { b.push({ id: 'play', text: 'Ver' }); b.push({ id: 'remove', text: 'Tirar da lista' }); return b; }
     if (j.state === 'paused') b.push({ id: 'resume', text: 'Retomar' });
     else if (j.state === 'failed') b.push({ id: 'retry', text: 'Tentar outra vez' });
@@ -1833,21 +1886,22 @@
   }
   function dlRender() {
     if (view !== 'downloads') return;
+    dlItems = dlRows();
     var html = '<div class="dlbar">';
     DL_TOOLBAR.forEach(function (t, i) { html += '<div class="tbtn" id="dlt' + i + '"><span>' + esc(t.text) + '</span></div>'; });
     html += '<div class="dlsum" id="dlSum"></div></div>';
-    if (!dls.length) {
+    if (!dlItems.length) {
       html += '<div class="dlempty"><div class="empty-icon">⬇</div><h2>Sem downloads</h2>' +
               '<p>No <b>mysamsung Manager</b> do PC, abre o separador <b>Downloads</b>, cola os links dos filmes e escolhe a pasta.<br>' +
               'A TV descarrega-os para o disco USB — mesmo com o PC desligado — e cada filme aparece na pasta quando estiver completo.</p></div>';
     }
     html += '<div class="dllist" id="dlList">';
-    dls.forEach(function (j, i) {
+    dlItems.forEach(function (j, i) {
       var st = dlStateText(j), btns = dlButtons(j);
       html += '<div class="dlrow' + (j.state === 'done' ? ' done' : '') + '" id="dlr' + i + '">' +
         '<div class="dlicon">' + (j.state === 'done' ? '✓' : '⬇') + '</div>' +
         '<div class="dlmain"><div class="dltitle">' + esc(j.title) + '</div>' +
-          '<div class="dlsub">' + esc(dlWhere(j) + ' · ' + j.file + '.' + j.ext) + (j.parts && j.parts.length > 1 ? '' : '') + '</div>' +
+          '<div class="dlsub">' + esc((j.where === 'pc' || j.origin === 'pc' ? 'Descarregado pelo PC · ' : 'Descarregado pela TV · ') + dlWhere(j) + ' · ' + j.file + '.' + j.ext) + '</div>' +
           '<div class="dlstate ' + st.c + '" id="dls' + i + '">' + esc(st.t) + '</div>' +
           (j.state !== 'done' ? '<div class="pbar"><div class="pfill" id="dlp' + i + '"></div></div>' : '') +
           '<div class="dlnums" id="dln' + i + '">' + esc(dlNums(j)) + '</div></div>' +
@@ -1868,9 +1922,13 @@
   // só os números e as barras (o progresso muda muitas vezes por segundo)
   function dlPaintRows() {
     if (view !== 'downloads') return;
+    var ids = function (l) { return l.map(function (j) { return j.id; }).join(); };
+    var rows = dlRows();
+    if (ids(rows) !== ids(dlItems)) { dlRender(); return; }
+    dlItems = rows;
     var speed = 0, act = 0;
-    for (var i = 0; i < dls.length; i++) {
-      var j = dls[i], p = $('dlp' + i), n = $('dln' + i), s = $('dls' + i);
+    for (var i = 0; i < dlItems.length; i++) {
+      var j = dlItems[i], p = $('dlp' + i), n = $('dln' + i), s = $('dls' + i);
       if (!$('dlr' + i)) { dlRender(); return; }
       var tot = dlTotal(j);
       if (p) p.style.width = (tot ? Math.min(100, dlGot(j) / tot * 100) : 0).toFixed(1) + '%';
@@ -1878,7 +1936,7 @@
       if (s) { var st = dlStateText(j); s.textContent = st.t; s.className = 'dlstate ' + st.c; }
       if (j.state === 'active') { act++; speed += j.speed || 0; }
     }
-    if ($('dlr' + dls.length)) { dlRender(); return; }
+    if ($('dlr' + dlItems.length)) { dlRender(); return; }
     var sum = $('dlSum');
     if (sum) sum.textContent = (act ? act + ' a descarregar · ' + fmtSpeed(speed) + ' · ' : '') + (usb && usb.total ? 'disco: ' + fmtSize(usb.free) + ' livres' : usb ? '' : 'sem disco USB');
   }
@@ -1889,7 +1947,7 @@
     var els = document.querySelectorAll('#dlView .tbtn, #dlView .dlrow');
     for (var i = 0; i < els.length; i++) els[i].classList.remove('focus');
     if (tabsFocused) return;
-    if (dlFocus.row >= dls.length) dlFocus.row = dls.length - 1;
+    if (dlFocus.row >= dlItems.length) dlFocus.row = dlItems.length - 1;
     if (dlFocus.row < 0) {
       dlFocus.row = -1;
       dlFocus.col = Math.min(dlFocus.col, DL_TOOLBAR.length - 1);
@@ -1897,7 +1955,7 @@
       $('dlList') && ($('dlList').style.transform = 'translateY(0px)');
       return;
     }
-    var btns = dlButtons(dls[dlFocus.row]);
+    var btns = dlButtons(dlItems[dlFocus.row]);
     dlFocus.col = Math.max(0, Math.min(dlFocus.col, btns.length - 1));
     var r = $('dlr' + dlFocus.row), b = $('dlb' + dlFocus.row + '_' + dlFocus.col);
     if (r) r.classList.add('focus');
@@ -1908,6 +1966,14 @@
   }
   function dlDo(j, id) {
     if (!j) return;
+    if (j.where === 'pc') {
+      if (id === 'delete')
+        askConfirm('Apagar este download?', j.title + ' — o download pára no PC e o que já veio (' + fmtSize(dlGot(j)) + ') é apagado.', 'Apagar', function () {
+          dlPcCmd('delete', j.id); toast('Download apagado: ' + j.title);
+        });
+      else dlPcCmd(id, j.id);
+      return;
+    }
     if (id === 'pause') dlPause(j);
     else if (id === 'resume') dlResume(j);
     else if (id === 'retry') dlRetry(j);
@@ -1927,24 +1993,24 @@
     }
   }
   function dlToolbar(id) {
-    if (id === 'pauseall') { dlPauseAll(); toast('Downloads em pausa.'); }
-    else if (id === 'resumeall') { dlResumeAll(); toast('Downloads retomados.'); }
-    else if (id === 'clear') { var n = dls.filter(function (j) { return j.state === 'done'; }).length; dlClearDone(); toast(n ? 'Lista limpa (os filmes ficam no disco).' : 'Não há downloads concluídos.'); }
+    if (id === 'pauseall') { dlPauseAll(); if (dlPc.length) dlPcCmd('pauseall'); toast('Downloads em pausa.'); }
+    else if (id === 'resumeall') { dlResumeAll(); if (dlPc.length) dlPcCmd('resumeall'); toast('Downloads retomados.'); }
+    else if (id === 'clear') { var n = dlItems.filter(function (j) { return j.state === 'done'; }).length; dlClearDone(); toast(n ? 'Lista limpa (os filmes ficam no disco).' : 'Não há downloads concluídos.'); }
   }
   function dlKey(k) {
     var f = dlFocus;
     if (k === KEY.UP) { if (f.row >= 0) f.row--; else { tabsFocused = true; paintTabs(); } }
-    else if (k === KEY.DOWN) { if (f.row < dls.length - 1) { f.row++; if (f.row === 0) f.col = 0; } }
+    else if (k === KEY.DOWN) { if (f.row < dlItems.length - 1) { f.row++; if (f.row === 0) f.col = 0; } }
     else if (k === KEY.LEFT) { if (f.col > 0) f.col--; }
-    else if (k === KEY.RIGHT) { var max = f.row < 0 ? DL_TOOLBAR.length - 1 : dlButtons(dls[f.row]).length - 1; if (f.col < max) f.col++; }
+    else if (k === KEY.RIGHT) { var max = f.row < 0 ? DL_TOOLBAR.length - 1 : dlButtons(dlItems[f.row]).length - 1; if (f.col < max) f.col++; }
     else if (k === KEY.ENTER) {
       if (f.row < 0) dlToolbar(DL_TOOLBAR[f.col].id);
-      else { var b = dlButtons(dls[f.row])[f.col]; if (b) dlDo(dls[f.row], b.id); }
+      else { var b = dlButtons(dlItems[f.row])[f.col]; if (b) dlDo(dlItems[f.row], b.id); }
       return;
     }
-    else if (k === KEY.RED) { if (f.row >= 0 && dls[f.row].state !== 'verifying') dlDo(dls[f.row], dls[f.row].state === 'done' ? 'remove' : 'delete'); return; }
+    else if (k === KEY.RED) { if (f.row >= 0 && dlItems[f.row].state !== 'verifying') dlDo(dlItems[f.row], dlItems[f.row].state === 'done' ? 'remove' : 'delete'); return; }
     else if (k === KEY.PLAY || k === KEY.PLAYPAUSE || k === KEY.PAUSE) {
-      var j = f.row >= 0 && dls[f.row];
+      var j = f.row >= 0 && dlItems[f.row];
       if (j) dlDo(j, j.state === 'paused' ? 'resume' : j.state === 'failed' ? 'retry' : 'pause');
       return;
     }
@@ -2914,7 +2980,7 @@
         var mt = /^dlt(\d+)$/.exec(id), mb = /^dlb(\d+)_(\d+)$/.exec(id);
         if (mt) { dlFocus = { row: -1, col: +mt[1] }; dlPaintFocus(); dlToolbar(DL_TOOLBAR[+mt[1]].id); return; }
         if (mb) {
-          var jr = dls[+mb[1]], bb = jr && dlButtons(jr)[+mb[2]];
+          var jr = dlItems[+mb[1]], bb = jr && dlButtons(jr)[+mb[2]];
           dlFocus = { row: +mb[1], col: +mb[2] }; dlPaintFocus();
           if (bb) dlDo(jr, bb.id);
           return;

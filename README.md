@@ -49,6 +49,9 @@ App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os
   No ecrã Downloads (sem pôr links): barra, tamanho, %, velocidade, tempo que falta; OK nos botões, ▶ pausa/retoma,
   vermelho apaga (com confirmação), Voltar regressa aos vídeos. O estado e os comandos sincronizam com o PC
   (`POST /api/downloads`).
+- Os downloads que o Manager faz **no PC** também aparecem neste ecrã ("Descarregado pelo PC"), com o mesmo estado e
+  botões (pausar, retomar, apagar — vão para o PC); com o Manager fechado ficam com o último estado. Quando o PC acaba,
+  a TV copia o filme do PC para a pasta escolhida (um ficheiro até 2 GB, partes acima disso) e verifica-o como os seus.
 - MKV com mais de 2 GB descarregados pela TV: cada parte é um bocado do link (pedido com Range) a que a TV escreve por
   cima um cabeçalho novo e junta o índice; as partes (`Filme.pt01.mkv`…) e `Filme.mysamsung-parts.json` aparecem como um
   só filme (um cartão, o mesmo leitor, legendas `Filme.pt.srt`; apagar apaga todas as partes). Os tempos dentro de cada

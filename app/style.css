@@ -148,7 +148,8 @@ body.in-player header, body.in-player main, body.in-player footer, body.in-playe
 .ptime.right { text-align: right; color: #B0B7C6; }
 .player .pbar { position: relative; flex: 1; height: 33px; margin: 0 21px; }
 .ptrack { position: absolute; left: 0; right: 0; top: 13px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.25); overflow: hidden; }
-.pfill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, #7C5CFF, #00C2FF); }
+/* só a barra do leitor (no cartão e nos downloads a barra é outra) */
+.ptrack .pfill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 0; transition: none; background: linear-gradient(90deg, #7C5CFF, #00C2FF); }
 .pknob { position: absolute; top: 6px; left: 0; width: 21px; height: 21px; margin-left: -10px; border-radius: 50%; background: #fff; opacity: 0;
   box-shadow: 0 0 15px rgba(124,92,255,0.8); }
 .player .pbar.focus .ptrack { top: 12px; height: 9px; border-radius: 5px; }
