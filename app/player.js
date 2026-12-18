@@ -612,7 +612,7 @@
       if (!P || !eng || !eng.started()) return;
       if (!seekBusy && pendingSeek === null) P.time = eng.time();
       renderSubs();
-    }, 100));
+    }, 25)); // legendas redesenhadas a cada 25 ms: o acerto de 0,025 s (sincronizar) vê-se
     timers.push(setInterval(function () {
       if (!P) return;
       updateTime();
@@ -1015,15 +1015,12 @@
     }
   }
   // ---------- sincronizar legendas com a voz (em tempo real, com o filme a correr) ----------
-  // − legendas mais cedo, + mais tarde, de 0,1 em 0,1 s; vê-se logo no ecrã. Fica guardado para este filme.
+  // − legendas mais cedo, + mais tarde, de 0,025 em 0,025 s; vê-se logo no ecrã. Fica guardado para este filme.
   var SYNC_BTNS = ['syncMinus', 'syncReset', 'syncPlus'];
-  var SYNC_STEP = 0.1, SYNC_IDLE_MS = 10000, syncTimer = null, syncClickAt = 0, syncEnterAt = 0;
-  // sem tocar em nada durante uns segundos, o painel fecha-se sozinho
-  function syncIdle() {
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(function () { if (menu && menu.kind === 'sync') { closeMenu(); scheduleHide(); } }, SYNC_IDLE_MS);
-  }
-  function delayText(d) { return (d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d).toFixed(2).replace(/0$/, '').replace('.', ',') + ' s'; }
+  var SYNC_STEP = 0.025, syncClickAt = 0, syncEnterAt = 0;
+  // o painel não fecha sozinho: só com Return
+  function syncIdle() { }
+  function delayText(d) { return (d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d).toFixed(3).replace(/\.?0+$/, '').replace('.', ',') + ' s'; }
   function openSync() {
     if (!P.sub) { toast('Escolhe primeiro as legendas.'); return; }
     menu = { kind: 'sync', items: [], index: 2, last: 2 };
@@ -1033,7 +1030,7 @@
     showControls();
   }
   function syncSet(d) {
-    P.delay = Math.round(d * 100) / 100;
+    P.delay = Math.round(d * 1000) / 1000;
     rememberTracks();
     renderSubs(true);
     updateInfo();
@@ -1066,7 +1063,7 @@
   function closeMenu() { menu = null; $('pMenu').className = 'pmenu hidden'; $('pMenu').innerHTML = ''; paintFocus(); }
   function menuKey(k, K) {
     if (menu.kind === 'sync') {
-      // o painel fica aberto enquanto se mexe: só Voltar o fecha (ou uns segundos sem tocar em nada)
+      // o painel fica aberto: só Return o fecha
       // ◀ ▶ escolhem o botão (−, ↺ repor, +); OK carrega no que tem o foco (OK outra vez = mais um passo)
       if (k === K.LEFT || k === K.RIGHT) {
         menu.index = Math.max(0, Math.min(2, menu.index + (k === K.LEFT ? -1 : 1)));
