@@ -34,6 +34,10 @@
     lang: glyph('M466 -792Q365 -819 280.0 -878.5Q195 -938 132.5 -1019.0Q70 -1100 35.0 -1198.0Q0 -1296 0 -1400Q0 -1489 22.5 -1572.0Q45 -1655 86.0 -1727.0Q127 -1799 185.0 -1858.0Q243 -1917 314.0 -1959.5Q385 -2002 467.5 -2025.0Q550 -2048 640 -2048Q773 -2048 889.5 -1998.0Q1006 -1948 1093.0 -1861.0Q1180 -1774 1230.0 -1657.5Q1280 -1541 1280 -1408H1152Q1152 -1440 1148.0 -1472.0Q1144 -1504 1136 -1536H891Q893 -1504 894.5 -1472.0Q896 -1440 896 -1408Q896 -1343 890.5 -1281.0Q885 -1219 877 -1155V-1152H533Q538 -1123 544.5 -1095.5Q551 -1068 559 -1040ZM533 -1664H747Q743 -1685 734.0 -1724.5Q725 -1764 711.5 -1804.5Q698 -1845 680.0 -1878.0Q662 -1911 641 -1920H639Q618 -1911 600.0 -1878.0Q582 -1845 568.5 -1804.5Q555 -1764 546.0 -1724.5Q537 -1685 533 -1664ZM196 -1664H403Q421 -1781 464 -1889Q379 -1858 310.0 -1800.0Q241 -1742 196 -1664ZM1084 -1664Q1039 -1742 970.0 -1800.0Q901 -1858 816 -1889Q859 -1781 877 -1664ZM144 -1536Q136 -1504 132.0 -1472.0Q128 -1440 128 -1408Q128 -1376 132.0 -1344.0Q136 -1312 144 -1280H389Q387 -1312 385.5 -1344.0Q384 -1376 384 -1408Q384 -1440 385.5 -1472.0Q387 -1504 389 -1536ZM763 -1536H517Q515 -1504 513.5 -1472.0Q512 -1440 512 -1408Q512 -1376 513.5 -1344.0Q515 -1312 517 -1280H763Q765 -1312 766.5 -1344.0Q768 -1376 768 -1408Q768 -1440 766.5 -1472.0Q765 -1504 763 -1536ZM2048 -1216V-1024Q2048 -998 2029.0 -979.0Q2010 -960 1984 -960Q1958 -960 1939.0 -979.0Q1920 -998 1920 -1024V-1152H1152V-1024Q1152 -998 1133.0 -979.0Q1114 -960 1088 -960Q1062 -960 1043.0 -979.0Q1024 -998 1024 -1024V-1216Q1024 -1242 1043.0 -1261.0Q1062 -1280 1088 -1280H1472Q1472 -1288 1471.5 -1296.5Q1471 -1305 1471 -1314Q1471 -1331 1473.0 -1347.5Q1475 -1364 1481.5 -1377.5Q1488 -1391 1501.0 -1399.5Q1514 -1408 1536 -1408Q1558 -1408 1570.5 -1399.5Q1583 -1391 1589.5 -1377.5Q1596 -1364 1598.0 -1347.5Q1600 -1331 1600 -1314V-1280H1984Q2010 -1280 2029.0 -1261.0Q2048 -1242 2048 -1216ZM197 -1152Q242 -1074 311.0 -1016.5Q380 -959 464 -927Q421 -1035 403 -1152ZM2048 -704Q2048 -678 2029.0 -659.0Q2010 -640 1984 -640H1664V-384Q1664 -357 1654.0 -334.0Q1644 -311 1626.5 -293.5Q1609 -276 1586.0 -266.0Q1563 -256 1536 -256H1472Q1446 -256 1427.0 -275.0Q1408 -294 1408 -320Q1408 -342 1416.5 -354.5Q1425 -367 1438.5 -373.5Q1452 -380 1468.5 -382.0Q1485 -384 1502 -384H1536V-640H1216Q1190 -640 1171.0 -659.0Q1152 -678 1152 -704Q1152 -730 1171.0 -749.0Q1190 -768 1216 -768H1536Q1536 -781 1544.5 -799.0Q1553 -817 1565.0 -835.0Q1577 -853 1589.0 -869.0Q1601 -885 1608 -896H1344Q1318 -896 1299.0 -915.0Q1280 -934 1280 -960Q1280 -986 1299.0 -1005.0Q1318 -1024 1344 -1024H1728Q1754 -1024 1773.0 -1005.0Q1792 -986 1792 -960Q1792 -941 1781 -925L1677 -768H1984Q2010 -768 2029.0 -749.0Q2048 -730 2048 -704ZM1120 -192Q1120 -165 1101.5 -146.5Q1083 -128 1056 -128Q1036 -128 1019.5 -139.5Q1003 -151 996 -170L916 -384H620L540 -170Q533 -151 516.5 -139.5Q500 -128 480 -128Q454 -128 435.0 -147.0Q416 -166 416 -192Q416 -206 420 -215L516 -469Q565 -598 612.5 -726.0Q660 -854 708 -983Q715 -1002 732.0 -1011.0Q749 -1020 768 -1020Q788 -1020 804.0 -1011.0Q820 -1002 828 -983Q876 -854 923.0 -726.0Q970 -598 1020 -469L1116 -215Q1120 -206 1120 -192ZM768 -778 668 -512H868Z'), // F2B7 (LocaleLanguage: língua do áudio)
     audio: glyph('M1792 -1938V-441Q1792 -376 1766.0 -319.0Q1740 -262 1696.0 -219.5Q1652 -177 1594.0 -152.5Q1536 -128 1472 -128Q1405 -128 1347.0 -153.0Q1289 -178 1245.5 -221.5Q1202 -265 1177.0 -323.0Q1152 -381 1152 -448Q1152 -512 1176.5 -570.0Q1201 -628 1243.5 -672.0Q1286 -716 1343.0 -742.0Q1400 -768 1465 -768Q1519 -768 1570.0 -752.5Q1621 -737 1664 -704V-1444L768 -1108V-313Q768 -248 742.0 -191.0Q716 -134 672.0 -91.5Q628 -49 570.0 -24.5Q512 0 448 0Q381 0 323.0 -25.0Q265 -50 221.5 -93.5Q178 -137 153.0 -195.0Q128 -253 128 -320Q128 -384 152.5 -442.0Q177 -500 219.5 -544.0Q262 -588 319.0 -614.0Q376 -640 441 -640Q495 -640 545.5 -624.5Q596 -609 639 -577L635 -1577Q635 -1606 652.5 -1631.5Q670 -1657 698 -1668L1663 -2028Q1678 -2034 1696 -2034Q1736 -2034 1764.0 -2006.0Q1792 -1978 1792 -1938ZM764 -1556V-1244L1664 -1580V-1892ZM1664 -448Q1664 -487 1649.0 -522.0Q1634 -557 1607.5 -583.5Q1581 -610 1546.0 -625.0Q1511 -640 1472 -640Q1433 -640 1398.0 -625.0Q1363 -610 1336.5 -583.5Q1310 -557 1295.0 -522.0Q1280 -487 1280 -448Q1280 -409 1295.0 -374.0Q1310 -339 1336.5 -312.5Q1363 -286 1398.0 -271.0Q1433 -256 1472 -256Q1511 -256 1546.0 -271.0Q1581 -286 1607.5 -312.5Q1634 -339 1649.0 -374.0Q1664 -409 1664 -448ZM640 -321Q640 -360 625.0 -395.0Q610 -430 583.5 -456.0Q557 -482 522.0 -497.0Q487 -512 448 -512Q409 -512 374.0 -497.0Q339 -482 312.5 -455.5Q286 -429 271.0 -394.0Q256 -359 256 -320Q256 -281 271.0 -246.0Q286 -211 312.5 -184.5Q339 -158 374.0 -143.0Q409 -128 448 -128Q488 -128 523.0 -143.5Q558 -159 584.0 -185.0Q610 -211 625.0 -246.5Q640 -282 640 -321Z'), // E8D6
     aspect: glyph('M0 -1216V-1541Q0 -1591 20.5 -1636.5Q41 -1682 75.5 -1716.5Q110 -1751 155.5 -1771.5Q201 -1792 251 -1792H289Q306 -1792 323.0 -1790.0Q340 -1788 353.5 -1781.5Q367 -1775 375.5 -1762.5Q384 -1750 384 -1728Q384 -1702 365.0 -1683.0Q346 -1664 320 -1664H275Q244 -1664 217.5 -1658.0Q191 -1652 165 -1626Q128 -1589 128 -1536V-1216Q128 -1190 109.0 -1171.0Q90 -1152 64 -1152Q38 -1152 19.0 -1171.0Q0 -1190 0 -1216ZM704 -256Q665 -256 630.0 -271.0Q595 -286 568.5 -312.5Q542 -339 527.0 -374.0Q512 -409 512 -448V-1600Q512 -1639 527.0 -1674.0Q542 -1709 568.5 -1735.5Q595 -1762 630.0 -1777.0Q665 -1792 704 -1792H1344Q1383 -1792 1418.0 -1777.0Q1453 -1762 1479.5 -1735.5Q1506 -1709 1521.0 -1674.0Q1536 -1639 1536 -1600V-448Q1536 -409 1521.0 -374.0Q1506 -339 1479.5 -312.5Q1453 -286 1418.0 -271.0Q1383 -256 1344 -256ZM1664 -1728Q1664 -1754 1683.0 -1773.0Q1702 -1792 1728 -1792H1797Q1847 -1792 1892.5 -1771.5Q1938 -1751 1972.5 -1716.5Q2007 -1682 2027.5 -1636.5Q2048 -1591 2048 -1541V-1216Q2048 -1190 2029.0 -1171.0Q2010 -1152 1984 -1152Q1958 -1152 1939.0 -1171.0Q1920 -1190 1920 -1216V-1536Q1920 -1562 1910.0 -1585.0Q1900 -1608 1882 -1626Q1856 -1652 1829.5 -1658.0Q1803 -1664 1773 -1664H1728Q1702 -1664 1683.0 -1683.0Q1664 -1702 1664 -1728ZM1344 -384Q1370 -384 1389.0 -403.0Q1408 -422 1408 -448V-1600Q1408 -1626 1389.0 -1645.0Q1370 -1664 1344 -1664H704Q678 -1664 659.0 -1645.0Q640 -1626 640 -1600V-448Q640 -422 659.0 -403.0Q678 -384 704 -384ZM251 -256Q201 -256 155.5 -276.5Q110 -297 75.5 -331.5Q41 -366 20.5 -411.5Q0 -457 0 -507V-832Q0 -858 19.0 -877.0Q38 -896 64 -896Q90 -896 109.0 -877.0Q128 -858 128 -832V-512Q128 -458 165 -421Q190 -396 217.5 -389.5Q245 -383 275 -383Q286 -383 297.0 -383.5Q308 -384 320 -384Q346 -384 365.0 -365.0Q384 -346 384 -320Q384 -294 365.0 -275.0Q346 -256 320 -256ZM1664 -320Q1664 -346 1683.0 -365.0Q1702 -384 1728 -384Q1740 -384 1751.0 -383.5Q1762 -383 1773 -383Q1803 -383 1830.0 -389.5Q1857 -396 1882 -421Q1920 -459 1920 -512V-832Q1920 -858 1939.0 -877.0Q1958 -896 1984 -896Q2010 -896 2029.0 -877.0Q2048 -858 2048 -832V-507Q2048 -457 2027.5 -411.5Q2007 -366 1972.5 -331.5Q1938 -297 1892.5 -276.5Q1847 -256 1797 -256Q1789 -256 1779.5 -255.5Q1770 -255 1759 -255Q1742 -255 1725.0 -257.0Q1708 -259 1694.5 -265.5Q1681 -272 1672.5 -285.0Q1664 -298 1664 -320Z'), // E799
+    sync: glyph('M2048 -1856V-1344Q2048 -1318 2029.0 -1299.0Q2010 -1280 1984 -1280H1472Q1446 -1280 1427.0 -1299.0Q1408 -1318 1408 -1344Q1408 -1370 1427.0 -1389.0Q1446 -1408 1472 -1408H1833Q1778 -1528 1692.5 -1623.0Q1607 -1718 1500.0 -1784.0Q1393 -1850 1269.5 -1885.0Q1146 -1920 1015 -1920Q904 -1920 796.5 -1891.0Q689 -1862 593.0 -1809.0Q497 -1756 415.0 -1681.0Q333 -1606 272 -1514Q233 -1455 205 -1389Q198 -1373 192.5 -1356.0Q187 -1339 179 -1323Q168 -1303 156.0 -1291.5Q144 -1280 119 -1280Q93 -1280 74.0 -1299.0Q55 -1318 55 -1344Q55 -1356 58 -1365Q111 -1515 207.0 -1640.0Q303 -1765 429.0 -1856.0Q555 -1947 704.5 -1997.5Q854 -2048 1013 -2048Q1154 -2048 1288.0 -2012.0Q1422 -1976 1539.5 -1908.5Q1657 -1841 1754.5 -1742.5Q1852 -1644 1920 -1520V-1856Q1920 -1882 1939.0 -1901.0Q1958 -1920 1984 -1920Q2010 -1920 2029.0 -1901.0Q2048 -1882 2048 -1856ZM1980 -704Q1980 -687 1966.5 -653.5Q1953 -620 1935.0 -584.0Q1917 -548 1898.5 -515.0Q1880 -482 1869 -466Q1798 -360 1704.5 -274.0Q1611 -188 1502.0 -127.0Q1393 -66 1271.5 -33.0Q1150 0 1021 0Q883 0 752.5 -33.5Q622 -67 506.5 -131.5Q391 -196 294.0 -290.0Q197 -384 128 -504V-192Q128 -166 109.0 -147.0Q90 -128 64 -128Q38 -128 19.0 -147.0Q0 -166 0 -192V-704Q0 -730 19.0 -749.0Q38 -768 64 -768H576Q602 -768 621.0 -749.0Q640 -730 640 -704Q640 -678 621.0 -659.0Q602 -640 576 -640H201Q256 -520 342.0 -425.0Q428 -330 534.5 -264.0Q641 -198 764.5 -163.0Q888 -128 1019 -128Q1130 -128 1237.0 -156.5Q1344 -185 1440.5 -238.0Q1537 -291 1619.0 -366.0Q1701 -441 1762 -534Q1801 -593 1829 -659Q1836 -675 1841.5 -692.0Q1847 -709 1855 -725Q1866 -745 1878.0 -756.5Q1890 -768 1915 -768Q1942 -768 1961.0 -749.5Q1980 -731 1980 -704Z'), // E895 (Sync: sincronizar legendas)
+    minus: glyph('M192 -1024Q166 -1024 147.0 -1043.0Q128 -1062 128 -1088Q128 -1114 147.0 -1133.0Q166 -1152 192 -1152H1728Q1754 -1152 1773.0 -1133.0Q1792 -1114 1792 -1088Q1792 -1062 1773.0 -1043.0Q1754 -1024 1728 -1024Z'), // E738
+    reset: glyph('M2048 -1024Q2048 -882 2011.5 -751.0Q1975 -620 1908.5 -506.5Q1842 -393 1748.5 -299.5Q1655 -206 1541.5 -139.5Q1428 -73 1297.0 -36.5Q1166 0 1024 0Q882 0 751.0 -36.5Q620 -73 506.0 -139.5Q392 -206 299.0 -299.0Q206 -392 139.5 -506.0Q73 -620 36.5 -751.0Q0 -882 0 -1024Q0 -1166 36.5 -1297.0Q73 -1428 139.5 -1541.5Q206 -1655 299.5 -1748.5Q393 -1842 506.5 -1908.5Q620 -1975 751.0 -2011.5Q882 -2048 1024 -2048Q1135 -2048 1241.0 -2024.5Q1347 -2001 1445.0 -1957.0Q1543 -1913 1630.5 -1848.0Q1718 -1783 1792 -1701V-1984Q1792 -2010 1811.0 -2029.0Q1830 -2048 1856 -2048Q1882 -2048 1901.0 -2029.0Q1920 -2010 1920 -1984Q1920 -1924 1920 -1863L1921 -1623Q1921 -1563 1921 -1502Q1921 -1485 1919.0 -1468.5Q1917 -1452 1910.0 -1438.5Q1903 -1425 1890.0 -1416.5Q1877 -1408 1856 -1408H1344Q1318 -1408 1299.0 -1427.0Q1280 -1446 1280 -1472Q1280 -1498 1299.0 -1517.0Q1318 -1536 1344 -1536H1759Q1696 -1626 1614.5 -1697.0Q1533 -1768 1438.0 -1817.5Q1343 -1867 1238.0 -1893.5Q1133 -1920 1024 -1920Q900 -1920 785.5 -1888.0Q671 -1856 571.5 -1797.5Q472 -1739 390.5 -1657.5Q309 -1576 250.5 -1476.5Q192 -1377 160.0 -1262.5Q128 -1148 128 -1024Q128 -900 160.0 -785.5Q192 -671 250.0 -571.5Q308 -472 390.0 -390.0Q472 -308 571.5 -250.0Q671 -192 785.5 -160.0Q900 -128 1024 -128Q1145 -128 1258.5 -158.5Q1372 -189 1471.5 -246.5Q1571 -304 1654.5 -387.0Q1738 -470 1799 -574Q1861 -680 1890.5 -791.0Q1920 -902 1920 -1024Q1920 -1050 1939.0 -1069.0Q1958 -1088 1984 -1088Q2010 -1088 2029.0 -1069.0Q2048 -1050 2048 -1024Z'), // E72C (Refresh: repor a sincronização)
+    plus: glyph('M1792 -1088Q1792 -1062 1773.0 -1043.0Q1754 -1024 1728 -1024H1024V-320Q1024 -294 1005.0 -275.0Q986 -256 960 -256Q934 -256 915.0 -275.0Q896 -294 896 -320V-1024H192Q166 -1024 147.0 -1043.0Q128 -1062 128 -1088Q128 -1114 147.0 -1133.0Q166 -1152 192 -1152H896V-1856Q896 -1882 915.0 -1901.0Q934 -1920 960 -1920Q986 -1920 1005.0 -1901.0Q1024 -1882 1024 -1856V-1152H1728Q1754 -1152 1773.0 -1133.0Q1792 -1114 1792 -1088Z'), // E710
     check: glyph('M256 -960Q256 -986 275.0 -1005.0Q294 -1024 320 -1024Q346 -1024 365 -1005L768 -603L1683 -1517Q1702 -1536 1728 -1536Q1754 -1536 1773.0 -1517.0Q1792 -1498 1792 -1472Q1792 -1446 1773 -1427L813 -467Q794 -448 768 -448Q742 -448 723 -467L275 -915Q256 -934 256 -960Z') // E73E
   };
 
@@ -412,7 +416,7 @@
   var eng = null;
   var timers = [];
   var focus = 'play';    // 'bar' | botões
-  var BUTTONS = ['back', 'play', 'fwd', 'stop', 'mute', 'subs', 'audio', 'aspect'];
+  var BUTTONS = ['back', 'play', 'fwd', 'stop', 'mute', 'subs', 'sync', 'audio', 'aspect'];
   var controlsVisible = true, hideTimer = null, HIDE_MS = 3000;
   var showRemaining = false;   // duração ou tempo que falta (como clicar na duração no TV Player)
 
@@ -550,7 +554,17 @@
       // texto das legendas de dentro do ficheiro (a TV diz o texto e quanto tempo fica)
       subtitle: function (text, ms) {
         if (!P || !P.sub || !P.sub.engine) return;
-        P.engineText = text ? { html: cueHtml(text.replace(/\\N/g, '\n')), until: Date.now() + (ms || 3000) } : null;
+        // legendas de dentro do ficheiro: a TV manda cada fala na hora dela. Guarda-se como uma fala do .srt (início =
+        // tempo do filme agora, fim = início + duração) e desenha-se pelo mesmo relógio, com o atraso: o − / + mexe
+        // logo também nestas. Mais cedo (−) só antecipa falas já recebidas (as novas chegam na hora delas).
+        if (!text) return;
+        var at = eng && eng.started() ? eng.time() : P.time;
+        var c = { s: at, e: at + (ms || 3000) / 1000, html: cueHtml(text.replace(/\\N/g, '\n')), top: /\{\\an[789]\}/.test(text) };
+        var cs = P.cues, j = cs.length;
+        // a mesma fala outra vez (depois de voltar atrás): não repete
+        for (var q = 0; q < cs.length; q++) if (Math.abs(cs[q].s - c.s) < 0.5 && cs[q].html === c.html) return;
+        while (j > 0 && cs[j - 1].s > c.s) j--;
+        cs.splice(j, 0, c);
         renderSubs(true);
       },
       ended: function () { if (!P) return; P.ended = true; close(); },
@@ -749,8 +763,7 @@
   function renderSubs(force) {
     if (!P) return;
     var t = P.time - P.delay, cues = P.cues, html = '', top = false;
-    if (P.engineText) { if (Date.now() < P.engineText.until) html = P.engineText.html; else P.engineText = null; }
-    else if (cues.length) {
+    if (cues.length) {
       // procura binária da última fala que começou
       var lo = 0, hi = cues.length - 1, k = -1;
       while (lo <= hi) { var mid = (lo + hi) >> 1; if (cues[mid].s <= t) { k = mid; lo = mid + 1; } else hi = mid - 1; }
@@ -800,7 +813,7 @@
     if (P.audioList.length) parts.push('Áudio: ' + trackName(P.audioList, P.audio));
     var cur = P.audioList[P.audio], code = cur && cur.lang ? String(cur.lang).slice(0, 2).toUpperCase() : '';
     $('pAudioLang').textContent = code;
-    parts.push(P.sub ? 'Legendas: ' + codeOf(P.sub) : 'Sem legendas');
+    parts.push(P.sub ? 'Legendas: ' + codeOf(P.sub) + (P.delay ? ' (' + delayText(P.delay) + ')' : '') : 'Sem legendas');
     $('pInfo').textContent = parts.join('   ·   ');
     $('btn-subs').className = 'pbtn' + (P.sub ? ' on' : '') + (focus === 'subs' && controlsVisible ? ' focus' : '');
   }
@@ -850,7 +863,7 @@
   function paintFocus() {
     BUTTONS.forEach(function (b) {
       var el = $('btn-' + b), f = focus === b && controlsVisible && !menu ? ' focus' : '';
-      var on = (b === 'subs' && P && P.sub) || (b === 'aspect' && P && P.aspect !== 'original');
+      var on = (b === 'subs' && P && P.sub) || (b === 'sync' && P && P.delay) || (b === 'aspect' && P && P.aspect !== 'original');
       el.className = 'pbtn' + (b === 'play' ? ' big' : '') + (b === 'stop' ? ' gap' : '') + (b === 'mute' ? ' gap2' : '') + (on ? ' on' : '') + f;
     });
     $('pBar').className = 'pbar' + (focus === 'bar' && controlsVisible && !menu ? ' focus' : '');
@@ -933,6 +946,7 @@
     else if (b === 'stop') stop();
     else if (b === 'mute') toggleMute();
     else if (b === 'subs') openMenu('subs');
+    else if (b === 'sync') openSync();
     else if (b === 'audio') openMenu('audio');
     else if (b === 'aspect') openMenu('aspect');
   }
@@ -1000,8 +1014,70 @@
       sc.style.transform = 'translateY(' + (-Math.min(y, Math.max(0, sc.scrollHeight - view))) + 'px)';
     }
   }
+  // ---------- sincronizar legendas com a voz (em tempo real, com o filme a correr) ----------
+  // − legendas mais cedo, + mais tarde, de 0,1 em 0,1 s; vê-se logo no ecrã. Fica guardado para este filme.
+  var SYNC_BTNS = ['syncMinus', 'syncReset', 'syncPlus'];
+  var SYNC_STEP = 0.1, SYNC_IDLE_MS = 10000, syncTimer = null, syncClickAt = 0, syncEnterAt = 0;
+  // sem tocar em nada durante uns segundos, o painel fecha-se sozinho
+  function syncIdle() {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(function () { if (menu && menu.kind === 'sync') { closeMenu(); scheduleHide(); } }, SYNC_IDLE_MS);
+  }
+  function delayText(d) { return (d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d).toFixed(2).replace(/0$/, '').replace('.', ',') + ' s'; }
+  function openSync() {
+    if (!P.sub) { toast('Escolhe primeiro as legendas.'); return; }
+    menu = { kind: 'sync', items: [], index: 2, last: 2 };
+    renderSync();
+    syncIdle();
+    paintFocus();
+    showControls();
+  }
+  function syncSet(d) {
+    P.delay = Math.round(d * 100) / 100;
+    rememberTracks();
+    renderSubs(true);
+    updateInfo();
+    if (menu && menu.kind === 'sync') renderSync();
+  }
+  // 0 = −, 1 = repor (a sincronização original do ficheiro), 2 = +
+  function syncDo(i) {
+    if (!P || !menu) return;
+    menu.index = i;
+    if (i !== 1) menu.last = i;
+    syncIdle();
+    if (i === 1) { syncSet(0); toast('Legendas com a sincronização original'); }
+    else syncSet(Math.max(-60, Math.min(60, P.delay + (i === 2 ? 1 : -1) * SYNC_STEP)));
+  }
+  function renderSync() {
+    var m = $('pMenu'), btn = $('btn-sync'), w = 474;
+    var embEarly = P.sub && P.sub.engine && P.delay < 0;
+    var b = function (i, icon) { return '<div class="psbtn' + (i === 1 ? ' reset' : '') + (menu.index === i ? ' focus' : '') + '" id="' + SYNC_BTNS[i] + '">' + ICON[icon] + '</div>'; };
+    m.innerHTML = '<div class="plabel head">SINCRONIZAR LEGENDAS</div>' +
+      '<div class="psval">' + (P.delay ? delayText(P.delay) : '0 s · original') + '</div>' +
+      '<div class="psync">' + b(0, 'minus') + b(1, 'reset') + b(2, 'plus') + '</div>' +
+      '<div class="pshint">' + (embEarly ? 'Legendas de dentro do ficheiro: − só antecipa falas que já passaram'
+                                         : '◀ ▶ escolher  ·  OK carregar  ·  Return fecha') + '</div>';
+    m.style.width = w + 'px';
+    m.className = 'pmenu';
+    var r = btn.getBoundingClientRect();
+    m.style.left = Math.max(20, Math.min(1920 - w - 20, Math.round(r.left - 200))) + 'px';
+    m.style.bottom = Math.round(1080 - r.top + 33) + 'px';
+  }
   function closeMenu() { menu = null; $('pMenu').className = 'pmenu hidden'; $('pMenu').innerHTML = ''; paintFocus(); }
   function menuKey(k, K) {
+    if (menu.kind === 'sync') {
+      // o painel fica aberto enquanto se mexe: só Voltar o fecha (ou uns segundos sem tocar em nada)
+      // ◀ ▶ escolhem o botão (−, ↺ repor, +); OK carrega no que tem o foco (OK outra vez = mais um passo)
+      if (k === K.LEFT || k === K.RIGHT) {
+        menu.index = Math.max(0, Math.min(2, menu.index + (k === K.LEFT ? -1 : 1)));
+        renderSync(); syncIdle();
+      }
+      // o clique do ponteiro também manda OK: não conta duas vezes
+      else if (k === K.ENTER) { if (Date.now() - syncClickAt > 400) { syncDo(menu.index); syncEnterAt = Date.now(); } }
+      else if (k === K.BACK) closeMenu();
+      showControls();
+      return;
+    }
     var it = menu.items[menu.index];
     if (k === K.UP || k === K.DOWN) {
       var i = menu.index, d = k === K.UP ? -1 : 1;
@@ -1122,6 +1198,15 @@
     else { eng.restore(); showControls(); }
   });
 
+  // ponteiro do comando por cima do − / + do painel de sincronizar: o foco vai para lá (o OK do ponteiro carrega nesse)
+  document.addEventListener('mouseover', function (e) {
+    var t = e.target;
+    while (t && t !== document.body && SYNC_BTNS.indexOf(t.id) < 0) t = t.parentNode;
+    if (!t || t === document.body || !menu || menu.kind !== 'sync') return;
+    var i = SYNC_BTNS.indexOf(t.id);
+    if (menu.index !== i) { menu.index = i; renderSync(); }
+  });
+
   // rato / ponteiro do comando
   document.addEventListener('click', function (e) {
     if (!P) return;
@@ -1129,6 +1214,11 @@
     while (t && t !== document.body) {
       if (t.id === 'pDur') { showRemaining = !showRemaining; updateTime(); return; }
       if (t.id && t.id.indexOf('btn-') === 0) { focus = t.id.slice(4); activate(focus); paintFocus(); return; }
+      if (SYNC_BTNS.indexOf(t.id) >= 0 && menu && menu.kind === 'sync') {
+        var bi = SYNC_BTNS.indexOf(t.id);
+        if (!(menu.index === bi && Date.now() - syncEnterAt < 400)) { syncDo(bi); syncClickAt = Date.now(); }
+        showControls(); return;
+      }
       if (t.id && /^mi\d+$/.test(t.id) && menu) { menu.index = +t.id.slice(2); var it = menu.items[menu.index]; if (it.type === 'opt') { closeMenu(); it.onSelect(); } return; }
       if (t.id === 'pBar' && P.dur) { var r = t.getBoundingClientRect(); seekTo((e.clientX - r.left) / r.width * P.dur); showControls(); return; }
       t = t.parentNode;
@@ -1139,7 +1229,7 @@
   // ícones fixos dos botões
   function initIcons() {
     $('btn-back').innerHTML = ICON.back; $('btn-fwd').innerHTML = ICON.fwd; $('btn-stop').innerHTML = ICON.stop;
-    $('btn-play').innerHTML = ICON.pause; $('btn-subs').innerHTML = ICON.subs; $('btn-audio').innerHTML = ICON.lang + '<span id="pAudioLang" class="plang"></span>'; $('btn-aspect').innerHTML = ICON.aspect;
+    $('btn-play').innerHTML = ICON.pause; $('btn-subs').innerHTML = ICON.subs; $('btn-sync').innerHTML = ICON.sync; $('btn-audio').innerHTML = ICON.lang + '<span id="pAudioLang" class="plang"></span>'; $('btn-aspect').innerHTML = ICON.aspect;
     $('btn-mute').innerHTML = ICON.vol3;
   }
   if (document.readyState !== 'loading') initIcons(); else document.addEventListener('DOMContentLoaded', initIcons);
