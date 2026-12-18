@@ -77,6 +77,7 @@
           // o PC não tem as pastas desta revisão (acabou de abrir, ou mudou algo): manda o estado
           sendLib(!data.lib || data.lib.rev !== lib.rev || data.lib.drive !== (usb ? usb.label : null));
           pumpDownloads();
+          pumpMoves();
           pumpThumbs();
           pumpDiskReads(data.reads);
           pumpDiskThumbs(data.diskThumbs);
@@ -129,6 +130,7 @@
     for (var id in files) if (files.hasOwnProperty(id)) {
       // um vídeo só da pen que o PC passou a conhecer: daqui em diante segue a lista do PC
       if (files[id].penOnly && find(id)) { files[id].penOnly = false; ch = true; }
+      if (files[id].moved) { if (!files[id].penOnly && !find(id)) deleteLocal(id); continue; }
       if (!exists(id)) deleteLocal(id);
     }
     if (ch) store.set('files', files);
@@ -229,6 +231,7 @@
   var VIDEO_RX = /\.(mkv|mp4|m4v|mov|avi|ts|m2ts|mts|webm|wmv|mpg|mpeg|divx|xvid|3gp)$/i;
   var disk = store.get('disk', []);   // [{ id, title, path, uri, sizeBytes, subs, file }]
   var diskScanning = false, diskAgain = false;
+  var subsPick = null; // { id, path }: .srt acabado de chegar do PC para o filme que está a dar
   function hashId(s) {
     var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return 'disk' + (h >>> 0).toString(36);
@@ -250,7 +253,7 @@
       }
       if (ch) { store.set(name, obj); shown0 = true; }
     }
-    move(positions, 'positions'); move(durations, 'durations'); move(diskThumbs, 'diskThumbs');
+    move(positions, 'positions'); move(durations, 'durations'); move(diskThumbs, 'diskThumbs'); move(store.get('tracks', {}), 'tracks');
     if (shown0 && mode !== 'player') render();
     var ch = false;
     for (o in plAt) if (plAt.hasOwnProperty(o) && map[plAt[o]]) { plAt[o] = map[plAt[o]]; ch = true; }
@@ -285,8 +288,10 @@
       var moved = false;
       found.forEach(function (x) { var old = hashId(x.path); if (old !== x.id && diskIdMap[old] !== x.id) { diskIdMap[old] = x.id; moved = true; } });
       if (moved) store.set('diskIdMap', diskIdMap);
-      var before = JSON.stringify(disk.map(function (x) { return x.id + x.path + x.sizeBytes + x.subs.length; }));
-      var after = JSON.stringify(found.map(function (x) { return x.id + x.path + x.sizeBytes + x.subs.length; }));
+      // as legendas entram por inteiro (nome, língua, texto do menu): uma app nova que as mostre de outra maneira refaz a lista guardada
+      function sig(x) { return x.id + x.path + x.sizeBytes + JSON.stringify((x.subs || []).map(function (s) { return [s.path, s.lang, s.name, s.detail, s.forced, s.region]; })); }
+      var before = JSON.stringify(disk.map(sig));
+      var after = JSON.stringify(found.map(sig));
       if (before !== after) {
         pcLog('pasta Movies: ' + found.length + ' vídeos' + (roots.length ? ' (' + roots.join(', ') + ')' : ' — não encontrada'));
         disk = found;
@@ -294,6 +299,13 @@
         migrateDiskIds(); // antes de desenhar: as imagens já estão nos ids novos
         if (mode !== 'player') render();
       } else migrateDiskIds();
+      // filme a dar: as legendas da pasta dele podem ter mudado (ex.: .srt enviado do PC)
+      if (Player.isOpen()) {
+        var cur = null, pick = subsPick && subsPick.id === Player.currentId() ? subsPick.path : null;
+        found.forEach(function (x) { if (x.id === Player.currentId()) cur = x; });
+        if (cur) Player.updateSubs(cur, pick);
+      }
+      subsPick = null;
       pumpEmbedded();
       if (diskAgain) { diskAgain = false; scanDisks(); }
     }
@@ -340,7 +352,7 @@
                 m.partPaths = files.map(function (x) { return x.fullPath; }).concat([mf.fullPath]);
                 if (man.dur > 0) m.durationSec = man.dur;
                 m.file.parts = man.parts.map(function (p, k) {
-                  return { path: files[k].fullPath, uri: 'file://' + files[k].fullPath, start: +p.start || 0, dur: +p.dur || 0, abs: true };
+                  return { path: files[k].fullPath, uri: 'file://' + files[k].fullPath, start: +p.start || 0, dur: +p.dur || 0, abs: !man.rel };
                 });
                 found.push(m);
                 m.subs.forEach(function (x) { if (x.detect) step(function () { detectSrt(x, finish); }); });
@@ -417,9 +429,9 @@
       var tag = sl === low ? '' : sl.slice(sl.lastIndexOf('.') + 1);
       if (sl.indexOf(low + '.') === 0) tag = sl.slice(low.length + 1);
       var forced = /forced|for[cç]adas?/.test(tag);
-      var lang = langFromTag(tag.replace(/[._-]?(forced|sdh|hi|cc)\b/g, ''));
-      subs.push({ n: n, lang: lang, name: langName(lang) || ('Legendas ' + (n + 1)), detail: s.name + (forced ? ' · forçadas' : ''),
-                  group: 'file', forced: forced, path: s.fullPath, detect: !lang });
+      var ltag = tag.replace(/[._-]?(forced|sdh|hi|cc)\b/g, ''), lang = langFromTag(ltag);
+      subs.push({ n: n, lang: lang, name: langName(lang) || ('Legendas ' + (n + 1)), detail: forced ? 'forçadas' : '', // só a língua (o nome do ficheiro não cabe no menu)
+                  group: 'file', forced: forced, path: s.fullPath, detect: !lang, region: ltag });
       n++;
     });
     var ext = (v.name.match(/\.([^.]+)$/) || ['', ''])[1].toUpperCase();
@@ -452,7 +464,9 @@
 
   // a grelha mostra os vídeos do PC e, a seguir, os da pasta Movies
   var shown = [];
-  function allItems() { return links.concat(penOnlyItems(), disk); }
+  function allItems() { return links.filter(function (l) { return !movedTo(l.id); }).concat(penOnlyItems(), disk); }
+  // vídeo do PC que já passou para a pasta Movies: o id do filme do disco (senão null)
+  function movedTo(id) { var f = files[id]; return f && f.moved ? f.moved : null; }
   function fileOf(l) { return l.disk ? l.file : files[l.id]; }
   function itemById(id) { var all = allItems(); for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i]; return null; }
 
@@ -589,7 +603,9 @@
                subs: l.disk ? (l.subs || []).map(function (s) { return String(s.path || '').slice(String(s.path || '').lastIndexOf('/') + 1); }) : undefined };
     });
     var ps = Player.state();
-    return { rev: lib.rev, opSeq: opSeq, drive: usb ? usb.label : null, diskIdMap: diskIdMap, folders: lib.folders, folderOf: lib.folderOf, playlists: lib.playlists, items: items,
+    var moved = {};
+    for (var mid in files) if (files.hasOwnProperty(mid) && files[mid].moved) moved[mid] = files[mid].moved;
+    return { rev: lib.rev, opSeq: opSeq, drive: usb ? usb.label : null, diskIdMap: diskIdMap, moved: moved, folders: lib.folders, folderOf: lib.folderOf, playlists: lib.playlists, items: items,
              now: ps ? { id: ps.id, paused: ps.paused, loop: playlist ? (playlist.name ? playlist.name + ' · ' : '') + (playlist.i + 1) + ' de ' + playlist.ids.length : null } : null };
   }
   function sendLibSoon(force) { if (force) libForce = true; setTimeout(function () { sendLib(false); }, 50); }
@@ -695,7 +711,9 @@
       if (x.status !== 200) { fail('o PC não tem o ficheiro (' + x.status + ')'); return; }
       saveSubs(l, lang, !!o.replace, x.responseText, function (name) {
         report('done=1&name=' + encodeURIComponent(name));
-        toast('Legendas recebidas do PC: ' + l.title);
+        // a dar este filme: o leitor mostra-as logo (e escolhe-as) quando a pasta for lida outra vez
+        if (Player.isOpen() && Player.currentId() === l.id) subsPick = { id: l.id, path: l.path.slice(0, l.path.lastIndexOf('/')) + '/' + name };
+        else toast('Legendas recebidas do PC: ' + l.title);
         scanDisks(); // para aparecerem logo em Legendas
       }, fail);
     };
@@ -738,18 +756,20 @@
     durations[id] = Math.round(sec);
     store.set('durations', durations);
   }
-  // filmes desta pasta sem duração: lê-a do ficheiro, um de cada vez
+  // filmes que se veem (no início ou numa pasta) sem duração: lê-a do ficheiro, um de cada vez (para o selo do cartão
+  // e o total da pasta). -2 = não se conseguiu ler: não volta a tentar (os -1 antigos tentam-se outra vez)
   function pumpDurations() {
-    if (durBusy || !openFolder || !window.Mkv || !Mkv.duration) return;
+    if (durBusy || !window.Mkv || !Mkv.duration) return;
     var vids = shownVideos();
     for (var i = 0; i < vids.length; i++) {
       var l = vids[i], f = fileOf(l);
-      if (durOf(l) || !f || !f.done || !f.path || durations[l.id] === -1) continue;
+      if (durOf(l) > 0 || !f || !f.done || !f.path || durations[l.id] === -2) continue;
       durBusy = true;
       (function (id, path) {
         Mkv.duration(path, function (sec) {
           durBusy = false;
-          if (sec > 0) learnDuration(id, sec); else { durations[id] = -1; store.set('durations', durations); } // não volta a tentar
+          if (sec > 0) { learnDuration(id, sec); showDurBadge(id); sendLibSoon(false); }
+          else { durations[id] = -2; store.set('durations', durations); }
           if (mode !== 'player') renderBar();
           pumpDurations();
         });
@@ -851,6 +871,7 @@
     store.set('files', files);
     penGone[id] = true;
     if (penVideos[id]) { delete penVideos[id]; writePenSoon(); }
+    if (f && f.moved) return; // o filme está na pasta Movies: fica lá (apaga-se no cartão dele)
     if (positions[id]) { delete positions[id]; store.set('positions', positions); }
     withFolder(function (dir) {
       // partes de um vídeo grande (também as de uma receção interrompida)
@@ -984,6 +1005,7 @@
         readUsb();
         render();
         if (!inLockedFolder(l.id)) toast('No USB: ' + l.title);
+        pumpMoves();
         pumpDownloads();
       }
       nextSub();
@@ -1011,7 +1033,7 @@
   // os vídeos que só a pen conhece (para a grelha)
   function penOnlyItems() {
     var out = [];
-    for (var id in files) if (files.hasOwnProperty(id) && files[id].penOnly && penVideos[id] && !find(id)) out.push(penVideos[id]);
+    for (var id in files) if (files.hasOwnProperty(id) && files[id].penOnly && !files[id].moved && penVideos[id] && !find(id)) out.push(penVideos[id]);
     return out;
   }
   // a pen mudou: esquece os da pen anterior e lê esta
@@ -1085,6 +1107,8 @@
     for (id in penVideos) if (penVideos.hasOwnProperty(id) && !find(id)) cands.push(penVideos[id]);
     cands.forEach(function (l) {
       if (penGone[l.id] || (files[l.id] && files[l.id].done) || (downloading && downloading.id === l.id)) return;
+      var pv = penVideos[l.id];
+      if (pv && pv.moved) { files[l.id] = { done: true, moved: pv.moved, size: pv.sizeBytes || 0, penOnly: !find(l.id) }; n++; return; }
       var f = fileFromPen(l, names);
       if (!f) return;
       f.penOnly = !find(l.id);
@@ -1099,8 +1123,144 @@
       pumpDownloads(); // os que o PC ainda tem "a enviar" passam a entregues
     }
     if (dirty) writePenSoon();
+    pumpMoves();
   }
   function writePenSoon() { clearTimeout(penTimer); penTimer = setTimeout(writePen, 600); }
+
+  // ---------- vídeos do PC → pasta Movies ----------
+  // Todos os filmes ficam na pasta Movies do disco. Um vídeo do PC é recebido como sempre (para mysamsung/, com os
+  // nomes do PC) e, no fim, passa para Movies com o nome do filme: "Filme.mkv" (ou "Filme.pt01.mkv"… +
+  // "Filme.mysamsung-parts.json", com "rel": os tempos de cada parte começam em 0) e as legendas "Filme.pt.srt".
+  // Mudar de pasta no mesmo disco é instantâneo. Daí em diante é um filme do disco como os outros (legendas enviadas
+  // do PC, duração, apagar no cartão); o vídeo do PC fica marcado (files[id].moved = id do filme, também na lista da
+  // pen) para não voltar a ser recebido, e as pastas, playlists e posição passam para o filme (diskIdMap).
+  // Os que já estavam em mysamsung/ passam também, um de cada vez.
+  var moving = null, moveRetry = {};
+  function pumpMoves() {
+    if (moving || !usb || !penLoaded || usb.label !== penKey) return;
+    var cands = links.concat(penOnlyItems());
+    for (var i = 0; i < cands.length; i++) {
+      var l = cands[i], f = files[l.id];
+      if (!f || !f.done || f.moved || !f.path) continue;
+      if (downloading && downloading.id === l.id) continue;
+      if (Player.isOpen() && Player.currentId() === l.id) continue; // a dar: passa quando fechar
+      if (moveRetry[l.id] && Date.now() < moveRetry[l.id]) continue;
+      moveToMovies(l, f);
+      return;
+    }
+  }
+  function moviesRoot(ok, fail) {
+    if (!usb) { fail('sem disco USB'); return; }
+    try {
+      tizen.filesystem.resolve(usb.label, function (root) {
+        root.listFiles(function (top) {
+          var movies = null;
+          top.forEach(function (x) { if (x.isDirectory && DISK_FOLDER.test(x.name) && !movies) movies = x; });
+          try { if (!movies) movies = root.createDirectory('Movies'); } catch (e) { fail('não consegui criar a pasta Movies (' + e.message + ')'); return; }
+          ok(root, movies);
+        }, function (e) { fail('não consegui ver o disco (' + (e && e.message) + ')'); });
+      }, function (e) { fail('não consegui abrir o disco (' + (e && e.message) + ')'); }, 'rw');
+    } catch (e) { fail(e.message); }
+  }
+  function moveToMovies(l, f) {
+    moving = l.id;
+    var fail = function (m) {
+      moving = null; moveRetry[l.id] = Date.now() + 10 * 60000;
+      pcLog('Movies: «' + l.title + '» não passou para a pasta Movies — ' + m);
+    };
+    moviesRoot(function (root, mdir) {
+      mdir.listFiles(function (list) {
+        var taken = {};
+        list.forEach(function (x) { taken[x.name.toLowerCase()] = true; });
+        var parts = f.parts && f.parts.length > 1 ? f.parts : null, n = parts ? parts.length : 1;
+        var ext = parts ? 'mkv' : (String(f.path).match(/\.([^.\/]+)$/) || ['', l.ext || 'mp4'])[1].toLowerCase();
+        var base = dlSafe(l.title), stem = base, names;
+        function namesFor(st) { var o = []; for (var k = 0; k < n; k++) o.push(st + (parts ? '.pt' + pad2(k + 1) : '') + '.' + ext); return o; }
+        // um filme com o mesmo nome já lá: "Filme (2)"
+        for (var t = 2; ; t++) {
+          names = namesFor(stem);
+          var clash = names.some(function (x) { return taken[x.toLowerCase()]; }) || taken[(stem + '.' + ext).toLowerCase()] ||
+                      taken[(stem + '.mysamsung-parts.json').toLowerCase()];
+          if (!clash) break;
+          stem = base + ' (' + t + ')';
+        }
+        names.forEach(function (x) { taken[x.toLowerCase()] = true; });
+        var plan = [];  // { from, to } — os vídeos primeiro, depois as legendas
+        if (parts) parts.forEach(function (p, k) { plan.push({ from: p.path, to: mdir.fullPath + '/' + names[k], video: true }); });
+        else plan.push({ from: f.path, to: mdir.fullPath + '/' + names[0], video: true });
+        (f.subs || []).forEach(function (s) {
+          var meta = null;
+          (l.subs || []).forEach(function (x) { if (x.n === s.n) meta = x; });
+          var lang = meta && meta.lang ? String(meta.lang).toLowerCase().replace(/[^a-z-]/g, '') : '';
+          var sb = stem + (lang ? '.' + lang : '') + (meta && meta.forced ? '.forced' : ''), sn = sb + '.srt';
+          for (var u = 2; taken[sn.toLowerCase()]; u++) sn = sb + '.' + u + '.srt';
+          taken[sn.toLowerCase()] = true;
+          plan.push({ from: s.path, to: mdir.fullPath + '/' + sn });
+        });
+        var manifest = parts ? {
+          v: 1, title: l.title, file: stem + '.' + ext, dur: l.durationSec || 0, size: 0, rel: true, from: 'pc',
+          parts: parts.map(function (p, k) {
+            var b = l.parts && l.parts[k] ? l.parts[k].bytes || 0 : 0;
+            return { file: names[k], bytes: b, start: +p.start || 0, dur: +p.dur || 0 };
+          })
+        } : null;
+        if (manifest) manifest.parts.forEach(function (x) { manifest.size += x.bytes; });
+        var done = [];
+        // falhou a meio: os ficheiros que já tinham passado voltam para trás
+        var undo = function (why) {
+          var back = done.slice().reverse(), i = 0;
+          (function next() {
+            if (i >= back.length) {
+              if (manifest) try { mdir.deleteFile(mdir.fullPath + '/' + stem + '.mysamsung-parts.json', function () { }, function () { }); } catch (e) { }
+              fail(why); return;
+            }
+            var m = back[i++];
+            try { root.moveTo(m.to, m.from, false, next, next); } catch (e) { next(); }
+          })();
+        };
+        var i = 0;
+        var nextMove = function () {
+          if (i >= plan.length) { complete(); return; }
+          var m = plan[i++];
+          try {
+            root.moveTo(m.from, m.to, false, function () { done.push(m); nextMove(); }, function (e) {
+              if (m.video) undo('não consegui mudar ' + m.from.slice(m.from.lastIndexOf('/') + 1) + ' (' + (e && e.message) + ')');
+              else { pcLog('Movies: legendas ' + m.from + ' ficaram onde estavam (' + (e && e.message) + ')'); nextMove(); }
+            });
+          } catch (e) { if (m.video) undo(e.message); else nextMove(); }
+        };
+        var complete = function () {
+          var id = hashId(mdir.name + '/' + stem + '.' + ext);
+          files[l.id] = { done: true, moved: id, size: f.size || 0, penOnly: !!f.penOnly };
+          store.set('files', files);
+          if (!penVideos[l.id]) penVideos[l.id] = slimLink(l, f);
+          penVideos[l.id].moved = id; writePenSoon();
+          // pastas, playlists, posição, faixas e a imagem passam para o filme do disco
+          diskIdMap[l.id] = id; store.set('diskIdMap', diskIdMap);
+          if (l.durationSec > 0 && !(durations[id] > 0)) { durations[id] = Math.round(l.durationSec); store.set('durations', durations); }
+          if (f.thumbUri && !diskThumbs[id]) { diskThumbs[id] = { uri: f.thumbUri, v: 'pc' }; store.set('diskThumbs', diskThumbs); }
+          pcLog('Movies: «' + l.title + '» passou para ' + mdir.name + '/' + (parts ? stem + '.pt01…' + pad2(n) + '.' + ext + ' (' + n + ' partes)' : names[0]) +
+                ((f.subs || []).length ? ' com ' + f.subs.length + ' legendas' : ''));
+          moving = null;
+          scanDisks();
+          if (mode !== 'player') render();
+          sendLibSoon(true);
+          setTimeout(pumpMoves, 300);
+        };
+        // com partes: primeiro o ficheiro que as junta (senão a pasta Movies mostrava-as por um instante como filmes)
+        if (!manifest) { nextMove(); return; }
+        var mf = null;
+        try { mf = mdir.createFile(stem + '.mysamsung-parts.json'); } catch (e) { fail('não consegui criar ' + stem + '.mysamsung-parts.json (' + e.message + ')'); return; }
+        mf.openStream('w', function (st) {
+          var err = null;
+          try { st.write(JSON.stringify(manifest)); } catch (e) { err = e.message; }
+          try { st.close(); } catch (e) { }
+          if (err) { undo('não consegui escrever as partes (' + err + ')'); return; }
+          nextMove();
+        }, function (e) { undo('não consegui escrever as partes (' + (e && e.message) + ')'); }, 'UTF-8');
+      }, function (e) { fail('não consegui ver a pasta Movies (' + (e && e.message) + ')'); });
+    }, fail);
+  }
   function writePen() {
     if (!usb || !penLoaded || usb.label !== penKey) return;
     writePenText(VIDS_FILE, JSON.stringify(penVideos), 'lista da pen');
@@ -1120,7 +1280,7 @@
     if (thumbBusy || !online || !usb) return;
     for (var i = 0; i < links.length; i++) {
       var l = links[i], f = files[l.id];
-      if (!f || !f.done || !l.thumbnail) continue;
+      if (!f || !f.done || f.moved || !l.thumbnail) continue;
       if (f.thumbUri && f.thumbAt === l.thumbAtSec) continue; // já tem a imagem certa
       saveThumb(l);
       return;
@@ -2204,11 +2364,27 @@
     var named = ls.filter(function (c) { return c; }).map(function (c) { return c.toUpperCase(); });
     return '<div class="ccbadge" title="Tem legendas">CC' + (named.length ? ' ' + esc(named.slice(0, 3).join(' · ') + (named.length > 3 ? ' +' + (named.length - 3) : '')) : '') + '</div>';
   }
+  // duração no canto da imagem, como no YouTube: "1:48:53", "11:45"
+  function durBadge(l) {
+    var d = Math.round(durOf(l));
+    if (!(d > 0)) return '';
+    var h = Math.floor(d / 3600), m = Math.floor(d % 3600 / 60), s = d % 60;
+    var t = (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s;
+    return '<div class="durbadge">' + t + '</div>';
+  }
+  // a duração chegou depois de a grelha estar desenhada: põe o selo só nesse cartão
+  function showDurBadge(id) {
+    if (mode === 'player') return;
+    for (var i = 0; i < shown.length; i++) if (shown[i].id === id) {
+      var t = $('t' + i), th = t && t.querySelector('.thumb');
+      if (th && !th.querySelector('.durbadge')) th.insertAdjacentHTML('beforeend', durBadge(shown[i]));
+    }
+  }
   function videoTile(l, i) {
     var st = tileState(l), on = !!selected[l.id];
     return '<div class="tile' + (st.playable ? '' : ' pending') + (on ? ' selected' : '') + '" id="t' + i + '">' +
              '<div class="thumb">' + (l.thumbnail || (l.disk && diskThumbs[l.id]) ? '<img class="thumb-img" id="i' + i + '" alt="">' : '<div class="ph">▶</div>') +
-               '<div class="badge">' + sizeOf(l) + '</div>' + subsBadge(l) + '<div class="play">▶</div><div class="chk">' + ICON.check + '</div></div>' +
+               '<div class="badge">' + sizeOf(l) + '</div>' + subsBadge(l) + durBadge(l) + '<div class="play">▶</div><div class="chk">' + ICON.check + '</div></div>' +
              '<div class="info"><div class="title">' + esc(l.title) + '</div>' +
                '<div class="source">' + esc(l.source) + '</div>' +
                '<div class="state ' + st.cls + '" id="s' + i + '">' + esc(st.text) + '</div>' +
@@ -2826,8 +3002,9 @@
     lastPlaySeq = p.seq;
     store.set('lastPlaySeq', lastPlaySeq);
     if (p.ageSec > 60) return;
-    for (var i = 0; i < shown.length; i++) if (shown[i].id === p.id) { focus.index = i; focus.part = 'tile'; }
-    var l = itemById(p.id); // também filmes da pasta Movies (o separador "Como na TV" do PC pede-os)
+    var pid = movedTo(p.id) || p.id; // vídeo do PC que já passou para a pasta Movies
+    for (var i = 0; i < shown.length; i++) if (shown[i].id === pid) { focus.index = i; focus.part = 'tile'; }
+    var l = itemById(pid); // também filmes da pasta Movies (o separador "Como na TV" do PC pede-os)
     if (!l) return;
     closeOverlays();
     playlist = null;

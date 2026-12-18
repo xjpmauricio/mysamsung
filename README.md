@@ -57,6 +57,12 @@ App para TVs Samsung (Tizen, web app `.wgt`) instalada a partir do PC. Mostra os
   só filme (um cartão, o mesmo leitor, legendas `Filme.pt.srt`; apagar apaga todas as partes). Os tempos dentro de cada
   parte são os do filme, e as legendas e o áudio escolhidos mantêm-se ao passar de parte.
 - Apagar (⬇ ou vermelho, com confirmação) tira o vídeo da pen e do PC.
+- **Todos os filmes ficam na pasta Movies do disco.** Um vídeo enviado pelo Manager é recebido em `mysamsung/` (nomes
+  do PC) e, no fim, passa para `Movies/` com o nome do filme (`Filme.mkv`, ou `Filme.pt01.mkv`… +
+  `Filme.mysamsung-parts.json` com `"rel": true` — tempos de cada parte a partir de 0 — e `Filme.pt.srt`). Daí em diante
+  é um filme do disco (envio de .srt, duração, apagar no cartão); pastas, playlists e posição passam para ele
+  (`diskIdMap`). O vídeo do PC fica marcado (`files[id].moved`, também em `mysamsung/videos.json`) para não voltar a
+  ser recebido; apagá-lo no PC já não apaga o filme da TV. Os que já estavam em `mysamsung/` passam um de cada vez.
 - O endereço do PC é gravado na app pelo `Instalar.ps1` (`config.js`).
 - `app/config.xml`: nome `mysamsung`, ID `MySmsngTv1.mysamsung`, perfil `tv-samsung`
 - `app/index.html`, `app/style.css`, `app/app.js`: o ecrã (1920×1080), tiles, leitor e navegação com o comando

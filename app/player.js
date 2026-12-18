@@ -591,7 +591,7 @@
     // avisos de abertura, como no TV Player
     var matched = P.subOptions.filter(function (o) { return o.group === 'file'; });
     if (P.time > 0) toast('A continuar em ' + fmt(P.time) + '  ·  \u25CF vermelho volta ao início');
-    else if (matched.length) toast(matched.length === 1 ? 'Legendas encontradas: ' + matched[0].name : matched.length + ' legendas encontradas — escolhe em  ⧉ Legendas');
+    else if (matched.length) toast(matched.length === 1 ? 'Legendas encontradas: ' + codeOf(matched[0]) : matched.length + ' legendas encontradas — escolhe em  ⧉ Legendas');
 
     var lastSave = 0;
     timers.push(setInterval(function () {
@@ -685,8 +685,8 @@
       P.audioFromTv = true;
       P.audioList = P.engineAudio.map(function (a, i) {
         var m = mk && mk[i];
-        if (m) return { lang: trackLang(m.lang), name: langTitle(m.lang) || 'Faixa ' + (i + 1), detail: join(m.name, codecText(m.codec), chText(m.channels)) };
-        return { lang: trackLang(a.lang), name: trackLangName(a.lang) || 'Faixa ' + (i + 1), detail: join(String(a.codec || '').toUpperCase(), chText(a.channels)) };
+        if (m) return { lang: trackLang(m.lang), region: String(m.lang || '').toLowerCase(), name: langTitle(m.lang) || 'Faixa ' + (i + 1), detail: join(m.name, codecText(m.codec), chText(m.channels)) };
+        return { lang: trackLang(a.lang), region: String(a.lang || '').toLowerCase(), name: trackLangName(a.lang) || 'Faixa ' + (i + 1), detail: join(String(a.codec || '').toUpperCase(), chText(a.channels)) };
       });
       // sem escolha guardada: a língua preferida (como o TV Player)
       if (!P.savedAudio) P.audio = defaultAudio();
@@ -766,7 +766,33 @@
   }
 
   // ---------- informação e tempo ----------
-  function trackName(list, i) { var a = list[i]; return a ? a.name : ''; }
+  // legendas e áudio: nome da língua + código do país (ISO 3166-1, 2 letras): "Português BR", "Inglês US", "Francês CA".
+  // País: o da etiqueta quando a tem (pt-BR, en-US); senão o da língua (pt → PT, en → GB). es-419 (América Latina) → 419
+  var COUNTRY = { pt: 'PT', en: 'GB', es: 'ES', fr: 'FR', de: 'DE', it: 'IT', pl: 'PL', nl: 'NL', ru: 'RU', ja: 'JP', ko: 'KR', zh: 'CN',
+                  ar: 'SA', tr: 'TR', sv: 'SE', da: 'DK', no: 'NO', nb: 'NO', nn: 'NO', fi: 'FI', cs: 'CZ', hu: 'HU', ro: 'RO', el: 'GR',
+                  he: 'IL', uk: 'UA', hi: 'IN', th: 'TH', vi: 'VN', id: 'ID', ms: 'MY', bg: 'BG', hr: 'HR', sr: 'RS', sk: 'SK', sl: 'SI',
+                  et: 'EE', lv: 'LV', lt: 'LT', is: 'IS', ca: 'ES', eu: 'ES', gl: 'ES', fa: 'IR', ta: 'IN', te: 'IN', bn: 'BD', fil: 'PH', tl: 'PH' };
+  function countryOf(o) {
+    var raw = String(o.region || o.lang || '').toLowerCase(), p = raw.split(/[-_.]/);
+    if (p.length > 1) {
+      var r = p[p.length > 2 && p[1].length === 4 ? 2 : 1] || '';
+      if (/^[a-z]{2}$/.test(r)) return r.toUpperCase();
+      if (r === '419') return '419';
+      if (p[1] === 'hant') return 'TW';
+      if (p[1] === 'hans') return 'CN';
+    }
+    var l = trackLang(o.lang || raw);
+    if (!l) return '';
+    l = String(l).toLowerCase();
+    return COUNTRY[l] || COUNTRY[l.slice(0, 2)] || l.slice(0, 2).toUpperCase();
+  }
+  function codeOf(o) {
+    if (!o) return '';
+    var name = trackLangName(o.lang || o.region), c = countryOf(o);
+    if (!name) return o.name || '?';
+    return name + (c ? ' ' + c : '') + (o.forced ? ' (forçadas)' : '');
+  }
+  function trackName(list, i) { var a = list[i]; return a ? codeOf(a) : ''; }
   function updateInfo() {
     if (!P) return;
     var parts = [];
@@ -774,7 +800,7 @@
     if (P.audioList.length) parts.push('Áudio: ' + trackName(P.audioList, P.audio));
     var cur = P.audioList[P.audio], code = cur && cur.lang ? String(cur.lang).slice(0, 2).toUpperCase() : '';
     $('pAudioLang').textContent = code;
-    parts.push(P.sub ? 'Legendas: ' + P.sub.name : 'Sem legendas');
+    parts.push(P.sub ? 'Legendas: ' + codeOf(P.sub) : 'Sem legendas');
     $('pInfo').textContent = parts.join('   ·   ');
     $('btn-subs').className = 'pbtn' + (P.sub ? ' on' : '') + (focus === 'subs' && controlsVisible ? ' focus' : '');
   }
@@ -791,9 +817,12 @@
     if (pendingSeek !== null) { b.textContent = fmt(pendingSeek); b.style.left = (p * 100) + '%'; b.className = 'pbubble'; }
     else b.className = 'pbubble hidden';
   }
-  function updatePlayIcon() {
+  function updatePlayIcon(want) {
     if (!P || !eng) return;
-    var playing = eng.started() && !eng.paused();
+    // want: o que se acabou de pedir (▶/❚❚ muda logo); o estado do leitor só manda depois de ele ter tempo de mudar
+    if (want !== undefined) P.iconHold = Date.now() + 1000;
+    else if (P.iconHold && Date.now() < P.iconHold) return;
+    var playing = want !== undefined ? want : eng.started() && !eng.paused();
     var html = playing ? ICON.pause : ICON.play;
     if ($('btn-play').getAttribute('data-i') !== (playing ? 'p' : 'l')) { $('btn-play').innerHTML = html; $('btn-play').setAttribute('data-i', playing ? 'p' : 'l'); }
   }
@@ -845,8 +874,7 @@
 
   function togglePlay() {
     if (!P || !eng || !eng.started()) return;
-    if (eng.paused()) { eng.play(); flash('play'); } else { eng.pause(); flash('pause'); }
-    setTimeout(updatePlayIcon, 150);
+    if (eng.paused()) { eng.play(); flash('play'); updatePlayIcon(true); } else { eng.pause(); flash('pause'); updatePlayIcon(false); }
     showControls();
   }
 
@@ -894,7 +922,7 @@
     if (P.opts.onProgress) P.opts.onProgress(0, P.dur);
     if (!eng.paused()) eng.pause();
     seekTo(0);
-    setTimeout(updatePlayIcon, 150);
+    updatePlayIcon(false);
     showControls();
   }
 
@@ -926,12 +954,12 @@
         var list = P.subOptions.filter(function (o) { return o.group === g[1]; });
         if (!list.length) return;
         label(g[0]);
-        list.forEach(function (o) { opt(o.name, o.detail, P.sub === o, function () { selectSub(o); }); });
+        list.forEach(function (o) { opt(codeOf(o), null, P.sub === o, function () { selectSub(o); }); });
       });
     } else if (kind === 'audio') {
       head = 'IDIOMA DO ÁUDIO';
       if (!P.audioList.length) items.push({ type: 'empty', title: 'Sem faixas de áudio' });
-      P.audioList.forEach(function (a, i) { opt(a.name, a.detail, P.audio === i, function () { selectAudio(i); }); });
+      P.audioList.forEach(function (a, i) { opt(codeOf(a), null, P.audio === i, function () { selectAudio(i); }); });
     } else {
       head = 'RÁCIO DA IMAGEM';
       ASPECTS.forEach(function (a) { if (a.id === 'fill' && eng && eng.canFill === false) return; opt(a.title, a.detail, P.aspect === a.id, function () { selectAspect(a.id); }); });
@@ -950,7 +978,7 @@
     menu.items.forEach(function (it, i) {
       if (it.type === 'label') { html += '<div class="plabel">' + esc(it.title) + '</div>'; return; }
       if (it.type === 'empty') { html += '<div class="pempty">' + esc(it.title) + '</div>'; return; }
-      html += '<div class="popt' + (i === menu.index ? ' focus' : '') + (it.selected ? ' sel' : '') + '" id="mi' + i + '">' +
+      html += '<div class="popt' + (i === menu.index ? ' focus' : '') + (it.selected ? ' chosen' : '') + '" id="mi' + i + '">' +
               '<div class="pcheck">' + (it.selected ? ICON.check : '') + '</div>' +
               '<div class="ptext"><div class="ptitle">' + esc(it.title) + '</div>' +
               (it.detail ? '<div class="pdetail">' + esc(it.detail) + '</div>' : '') + '</div></div>';
@@ -984,6 +1012,29 @@
     showControls();
   }
 
+  function updateFileSubs(l, pickPath) {
+    if (!P || P.id !== l.id) return;
+    var cur = P.sub;
+    var files = (l.subs || []).filter(function (s) { return s.group === 'file'; }).map(function (s) {
+      var o = {}; for (var k in s) if (s.hasOwnProperty(k)) o[k] = s[k]; return o;
+    });
+    var before = P.subOptions.filter(function (o) { return o.group === 'file'; }).map(function (o) { return o.path; }).join('|');
+    var after = files.map(function (o) { return o.path; }).join('|');
+    if (before === after && !pickPath) return;
+    P.link.subs = l.subs; if (l.file) P.opts.file = l.file;
+    P.subOptions = files.concat(P.subOptions.filter(function (o) { return o.group !== 'file'; }));
+    if (cur && cur.group === 'file') {
+      P.sub = null;
+      for (var i = 0; i < files.length; i++) if (files[i].path === cur.path) P.sub = files[i];
+      if (!P.sub) loadSubtitle(); // as que estavam a dar já não existem
+    }
+    var pick = null;
+    if (pickPath) for (var j = 0; j < files.length; j++) if (files[j].path === pickPath) pick = files[j];
+    if (pick) { if (P.sub === pick) loadSubtitle(); else selectSub(pick); toast('Legendas recebidas do PC: ' + codeOf(pick)); }
+    if (menu && menu.kind === 'subs') { var idx = menu.index; openMenu('subs'); if (menu) { menu.index = Math.min(idx, menu.items.length - 1); renderMenu(); } }
+    updateInfo();
+  }
+
   function selectSub(o) {
     if (P.sub === o) return;
     P.sub = o;
@@ -997,7 +1048,7 @@
   function cycleSub() {
     var list = [null].concat(P.subOptions), i = list.indexOf(P.sub);
     selectSub(list[(i + 1) % list.length]);
-    toast(P.sub ? 'Legendas: ' + P.sub.name : 'Legendas desligadas');
+    toast(P.sub ? 'Legendas: ' + codeOf(P.sub) : 'Legendas desligadas');
   }
   function selectAudio(i) {
     if (P.audio === i) return;
@@ -1049,11 +1100,13 @@
       if (k === K.LEFT) seekBy(-10);
       else if (k === K.RIGHT) seekBy(10);
       else if (k === K.DOWN) { focus = 'play'; paintFocus(); }
-      else if (k === K.ENTER) { showRemaining = !showRemaining; updateTime(); }
+      // OK na barra: pausa / continua (o foco fica na barra)
+      else if (k === K.ENTER) togglePlay();
     } else {
       var i = BUTTONS.indexOf(focus);
-      if (k === K.LEFT && i > 0) focus = BUTTONS[i - 1];
-      else if (k === K.RIGHT && i < BUTTONS.length - 1) focus = BUTTONS[i + 1];
+      // ◀ ▶ dão a volta: depois do último botão vem o primeiro (e antes do primeiro, o último)
+      if (k === K.LEFT) focus = BUTTONS[(i - 1 + BUTTONS.length) % BUTTONS.length];
+      else if (k === K.RIGHT) focus = BUTTONS[(i + 1) % BUTTONS.length];
       else if (k === K.UP) focus = 'bar';
       else if (k === K.ENTER) { activate(focus); return true; }
       paintFocus();
@@ -1101,8 +1154,8 @@
       time: Math.round((pendingSeek !== null ? pendingSeek : P.time) * 10) / 10, dur: Math.round((P.dur || 0) * 10) / 10,
       vol: getVolume(), remaining: showRemaining, error: P.error ? $('playerMsg').textContent.replace(/Voltar sai$/, '').trim() : null,
       info: $('pInfo').textContent,
-      audio: P.audioList.map(function (a) { return { name: a.name, detail: a.detail || '', lang: a.lang ? String(a.lang) : null }; }), audioSel: P.audio === null ? -1 : P.audio,
-      subs: P.subOptions.map(function (o) { return { name: o.name, detail: o.detail || '', group: o.group }; }),
+      audio: P.audioList.map(function (a) { return { name: codeOf(a), detail: '', lang: a.lang ? String(a.lang) : null }; }), audioSel: P.audio === null ? -1 : P.audio,
+      subs: P.subOptions.map(function (o) { return { name: codeOf(o), detail: '', group: o.group }; }),
       subSel: P.sub ? P.subOptions.indexOf(P.sub) : -1,
       aspect: P.aspect, aspects: visibleAspects().map(function (a) { return { id: a.id, title: a.title, detail: a.detail }; })
     };
@@ -1124,7 +1177,7 @@
       else if (c.a === 'seek' && P.dur) { seekTo(+c.t || 0); flash(+c.t < P.time ? 'back' : 'fwd'); }
       else if (c.a === 'start') { seekTo(0); toast('Do início'); }
       else if (c.a === 'stop') stop();
-      else if (c.a === 'sub') { var o = +c.i >= 0 ? P.subOptions[+c.i] : null; if (+c.i < 0 || o) { selectSub(o); toast(o ? 'Legendas: ' + o.name : 'Legendas desligadas'); } }
+      else if (c.a === 'sub') { var o = +c.i >= 0 ? P.subOptions[+c.i] : null; if (+c.i < 0 || o) { selectSub(o); toast(o ? 'Legendas: ' + codeOf(o) : 'Legendas desligadas'); } }
       else if (c.a === 'audio' && P.audioList[+c.i]) { selectAudio(+c.i); toast('Áudio: ' + trackName(P.audioList, P.audio)); }
       else if (c.a === 'aspect') { var asp = visibleAspects().filter(function (a) { return a.id === c.id; })[0]; if (asp) { selectAspect(asp.id); toast('Rácio: ' + asp.title); } }
     }
@@ -1148,6 +1201,9 @@
       showControls();
     },
     currentId: function () { return P && P.id; },
+    // a pasta do filme mudou (ex.: chegou um .srt do PC): atualiza as legendas "ENCONTRADAS PARA ESTE FILME" sem fechar o
+    // leitor; pickPath = escolhe já essas legendas
+    updateSubs: updateFileSubs,
     _parseSrt: parseSrt
   };
 })();

@@ -100,6 +100,8 @@ footer b.green { color: #22C55E; }
 .thumb .badge, .thumb .play { z-index: 2; }
 .ccbadge { position: absolute; z-index: 2; left: 10px; bottom: 10px; padding: 3px 9px; border-radius: 8px; background: rgba(11,13,18,0.82);
            border: 1.5px solid rgba(0,194,255,0.55); color: #7FE0FF; font-size: 14px; font-weight: 700; letter-spacing: 0.5px; }
+.durbadge { position: absolute; z-index: 2; right: 10px; bottom: 10px; padding: 3px 9px; border-radius: 8px; background: rgba(11,13,18,0.82);
+  font-size: 15px; font-weight: 600; color: #E9ECF3; }
 .thumb::after { z-index: 1; }
 
 /* escolha "continuar / do início" ao abrir um vídeo já começado */
@@ -195,10 +197,10 @@ body.in-player header, body.in-player main, body.in-player footer, body.in-playe
 .pempty { color: #8A93A6; font-size: 20px; margin: 6px 0 12px 18px; }
 /* MenuOption: cantos 10, 12×9, coluna do visto 22, título 13,5, detalhe 11,5 */
 .popt { display: flex; align-items: flex-start; padding: 13px 18px; border-radius: 15px; margin-bottom: 3px; border: 2px solid transparent; }
-.popt.sel { background: #242A3D; border-color: rgba(124,92,255,0.24); }
+.popt.chosen { background: #242A3D; border-color: rgba(124,92,255,0.24); }
 .popt.focus { background: #1B2030; border-color: rgba(255,255,255,0.5); }
-.popt.sel.focus { background: #242A3D; border-color: rgba(255,255,255,0.5); }
-.pcheck { width: 33px; flex-shrink: 0; color: #00C2FF; padding-top: 4px; }
+.popt.chosen.focus { background: #242A3D; border-color: rgba(255,255,255,0.5); }
+.pcheck { width: 22px; min-width: 22px; -webkit-flex: 0 0 22px; flex: 0 0 22px; margin-right: 14px; color: #00C2FF; padding-top: 4px; }
 .pcheck svg { width: 18px; height: 18px; display: block; }
 .ptext { min-width: 0; flex: 1; }
 .ptitle { font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
